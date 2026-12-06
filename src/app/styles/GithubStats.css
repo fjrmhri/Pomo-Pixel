@@ -29,7 +29,7 @@
   margin: 0 auto var(--jarak-2);
 }
 .Stat__history-select {
-  font-family: "Monocraft", monospace;
+  font-family: var(--font-pixel);
   width: auto;
 }
 .Stat__history-empty {
@@ -59,7 +59,7 @@
   border: var(--tebal-garis) solid var(--warna-garis);
 }
 .Stat__github-item .commit {
-  font-family: monospace;
+  font-family: var(--font-pixel);
   color: var(--warna-teks-redup);
 }
 .Stat__github-item .changes {

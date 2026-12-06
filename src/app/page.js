@@ -12,7 +12,6 @@
  * - Modal login/register
  */
 
-import Image from "next/image";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
@@ -681,7 +680,7 @@ export default function Page() {
                 className="pixel-btn ui-tombol ui-tombol--utama entry-screen__cta"
                 onClick={handleStartFocus}
               >
-                Start Focus Now
+                Start focus now
               </button>
             </div>
           </div>
@@ -711,13 +710,10 @@ export default function Page() {
             aria-label="GitHub stats"
             title="GitHub stats"
           >
-            <Image
-              src="/images/github.png"
-              alt=""
-              width={24}
-              height={24}
-              className="Db__ikonimg Db__ikonimg--github"
-              priority
+            <span
+              className="ui-ikon"
+              style={{ "--ikon": 'url("/images/github.png")' }}
+              aria-hidden="true"
             />
           </button>
         ) : null}
@@ -729,14 +725,11 @@ export default function Page() {
           aria-label="Statistics"
           title="Statistics"
         >
-          <Image
-            src="/images/stats.png"
-            alt=""
-            width={24}
-            height={24}
-            className="Db__ikonimg"
-            priority
-          />
+          <span
+              className="ui-ikon"
+              style={{ "--ikon": 'url("/images/stats.png")' }}
+              aria-hidden="true"
+            />
         </button>
         {/* pengaturan */}
         <button
@@ -745,14 +738,11 @@ export default function Page() {
           aria-label="Settings"
           title="Settings"
         >
-          <Image
-            src="/images/settings.png"
-            alt=""
-            width={24}
-            height={24}
-            className="Db__ikonimg"
-            priority
-          />
+          <span
+              className="ui-ikon"
+              style={{ "--ikon": 'url("/images/settings.png")' }}
+              aria-hidden="true"
+            />
         </button>
         {/* bagikan */}
         <button

@@ -2,7 +2,7 @@
 .Md__backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(13, 10, 22, 0.6);
+  background: var(--warna-tirai);
   backdrop-filter: blur(4px);
   -webkit-backdrop-filter: blur(4px);
   display: grid;
@@ -16,7 +16,7 @@
   height: auto;
   overflow: auto;
   padding: var(--jarak-3) var(--jarak-4);
-  font-family: var(--font-pixel, "Monocraft", monospace);
+  font-family: var(--font-pixel);
   outline: none;
   z-index: calc(var(--z-modal) + 1);
 }
@@ -63,7 +63,7 @@
 }
 
 .Md__btn-tutup {
-  font-family: var(--font-pixel, "Monocraft", monospace);
+  font-family: var(--font-pixel);
 }
 
 .Md__desk {

@@ -10,6 +10,10 @@ const monocraft = localFont({
   variable: "--font-pixel",
 });
 
+export const viewport = {
+  themeColor: "#0a0b1f", // sama dengan --warna-latar di globals.css
+};
+
 export default function RootLayout({ children }) {
   return (
     <html lang="en">

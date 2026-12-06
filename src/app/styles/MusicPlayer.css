@@ -9,7 +9,7 @@
   display: grid;
   gap: var(--jarak-2);
   padding: var(--jarak-2) var(--jarak-3);
-  font-family: "Monocraft", monospace;
+  font-family: var(--font-pixel);
   max-width: 100%;
   box-sizing: border-box;
 }
@@ -62,7 +62,7 @@
 }
 
 .Mp__tombol {
-  font-family: "Monocraft", monospace;
+  font-family: var(--font-pixel);
   min-width: var(--tinggi-kontrol);
   padding: 0;
 }
@@ -89,7 +89,7 @@
 }
 
 .Mp__wallpaper-btn {
-  font-family: "Monocraft", monospace;
+  font-family: var(--font-pixel);
   min-width: 12ch;
 }
 
@@ -98,12 +98,12 @@
 }
 
 .Mp__select {
-  font-family: "Monocraft", monospace;
+  font-family: var(--font-pixel);
   width: auto;
 }
 
 .Mp__chip {
-  font-family: "Monocraft", monospace;
+  font-family: var(--font-pixel);
 }
 
 @media (max-width: 768px) {

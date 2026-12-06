@@ -17,18 +17,6 @@
   text-transform: lowercase;
 }
 
-.Db__ikonimg {
-  image-rendering: pixelated;
-  width: 20px;
-  height: 20px;
-}
-
-.Db__ikonimg--github {
-  width: 24px;
-  height: 24px;
-  filter: brightness(0) invert(1);
-}
-
 .Db__status {
   display: flex;
   align-items: center;

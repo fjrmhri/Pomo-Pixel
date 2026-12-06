@@ -43,7 +43,7 @@ export default function Wallpaper({
   onGagalMuat,
   className = "",
 }) {
-  // Terjemahkan path Windows (D:\\tes\\music-player\\public\\images\\...) menjadi URL publik Next: /images/...
+  // Normalisasi sumber menjadi URL publik Next: /images/...
   const sumberFinal = useMemo(() => {
     if (!src || typeof src !== "string" || src.trim() === "") {
       return "/images/background.jpg";
