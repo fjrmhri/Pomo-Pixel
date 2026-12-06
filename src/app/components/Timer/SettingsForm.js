@@ -1,40 +1,14 @@
-"use client";
-
-/**
- * SettingsForm (Pengaturan Pomodoro)
- * -------------------------------------------------------------------
- * - Mengatur durasi sesi, interval long break, dan volume notifikasi.
- * - Simpan ke Firestore (jika login) atau localStorage (jika belum).
- * - Cocok dengan komponen Timer & Dashboard yang sudah kita buat.
- * - UI bergaya pixel + font Monocraft, responsif.
- *
- * Props yang diharapkan dari parent:
- * - workLen, setWorkLen                (menit)
- * - shortBreakLen, setShortBreakLen    (menit)
- * - longBreakLen, setLongBreakLen      (menit)
- * - longBrInterval, setLongBrInterval  (berapa kali work sebelum long)
- * - volume, setVolume                  (0..100)
- * - timerPosition, setTimerPosition    ({x, y}) [opsional]
- * - statsPosition, setStatsPosition    ({x, y}) [opsional]
- *
- * - userId (opsional, jika tidak dipasang kita ambil dari auth.currentUser)
- *
- * Integrasi:
- * - Firebase: db, auth dari src/app/firebase.js
- * - File audio: /public/sounds/minecraft_level_up.mp3
- */
-
-import { useEffect, useRef, useState } from "react";
-import "../../styles/SettingsForm.css";
-import { db, auth } from "../../firebase";
-import { doc, getDoc, setDoc } from "firebase/firestore";
 import { onAuthStateChanged, signOut } from "firebase/auth";
+import { useEffect, useState } from "react";
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import { auth, db } from "../../firebase";
 import { logoutGitHub } from "../../github";
+import { useToast } from "../ui/useToast";
 
 const NAMA_KOLEKSI = "users";
-const NAMA_DOKUMEN_PREFERENSI = "preferensi"; // users/<uid>/preferensi
+const NAMA_DOKUMEN_PREFERENSI = "preferensi";
 
-export default function SettingsForm({
+function SettingsForm({
   workLen,
   setWorkLen,
   shortBreakLen,
@@ -47,37 +21,37 @@ export default function SettingsForm({
   setVolume,
   locMode,
   setLocMode,
-  timerPosition,
-  setTimerPosition,
-  statsPosition,
-  setStatsPosition,
-  userId, // opsional
-  className = "",
+  userId,
+  googleUser,
+  githubUser,
+  displayNameSource,
+  onDisplayNameSourceChange,
   onLogoutGitHub,
+  className = "",
 }) {
-  // ---------- state UI & pesan ----------
-  const [sedangMuat, setSedangMuat] = useState(false);
+  const { toast } = useToast();
   const [sedangSimpan, setSedangSimpan] = useState(false);
-  const [pesanSukses, setPesanSukses] = useState("");
-  const [pesanError, setPesanError] = useState("");
 
-  // data sementara untuk input (agar editing tidak langsung commit)
   const [nilaiWork, setNilaiWork] = useState(workLen || 25);
   const [nilaiShort, setNilaiShort] = useState(shortBreakLen || 5);
   const [nilaiLong, setNilaiLong] = useState(longBreakLen || 15);
   const [nilaiIntervalLong, setNilaiIntervalLong] = useState(
-    longBrInterval || 4
+    longBrInterval || 4,
   );
   const [nilaiVolume, setNilaiVolume] = useState(volume ?? 80);
   const [nilaiLocMode, setNilaiLocMode] = useState(locMode || "time");
+  const [nilaiDisplayNameSource, setNilaiDisplayNameSource] = useState(
+    displayNameSource === "github" ? "github" : "google",
+  );
 
-  // user login saat ini
   const [uidAktif, setUidAktif] = useState(userId || null);
 
-  // ref audio untuk preview bunyi
-  const refSfx = useRef(null);
+  useEffect(() => {
+    if (displayNameSource === "google" || displayNameSource === "github") {
+      setNilaiDisplayNameSource(displayNameSource);
+    }
+  }, [displayNameSource]);
 
-  // ---------- ambil UID login (kalau userId belum diberikan) ----------
   useEffect(() => {
     if (userId) {
       setUidAktif(userId);
@@ -89,120 +63,110 @@ export default function SettingsForm({
     return () => unsub();
   }, [userId]);
 
-  // ---------- baca preferensi tersimpan (Firestore atau localStorage) ----------
   useEffect(() => {
     const muatPreferensi = async () => {
-      setSedangMuat(true);
-      setPesanError("");
       try {
         if (uidAktif) {
-          // dari Firestore: users/<uid>/preferensi
           const d = await getDoc(
-            doc(db, NAMA_KOLEKSI, uidAktif, NAMA_DOKUMEN_PREFERENSI, "app")
+            doc(db, NAMA_KOLEKSI, uidAktif, NAMA_DOKUMEN_PREFERENSI, "app"),
           );
           if (d.exists()) {
             const v = d.data() || {};
-            // gunakan fallback agar tidak undefined
-            setNilaiWork(Number(v.workLen ?? nilaiWork));
-            setNilaiShort(Number(v.shortBreakLen ?? nilaiShort));
-            setNilaiLong(Number(v.longBreakLen ?? nilaiLong));
-            setNilaiIntervalLong(Number(v.longBrInterval ?? nilaiIntervalLong));
-            setNilaiVolume(Number(v.volume ?? nilaiVolume));
-            setNilaiLocMode(String(v.locMode ?? nilaiLocMode));
+            setNilaiWork(Number(v.workLen ?? 25));
+            setNilaiShort(Number(v.shortBreakLen ?? 5));
+            setNilaiLong(Number(v.longBreakLen ?? 15));
+            setNilaiIntervalLong(Number(v.longBrInterval ?? 4));
+            setNilaiVolume(Number(v.volume ?? 80));
+            setNilaiLocMode(String(v.locMode ?? "time"));
+            setNilaiDisplayNameSource(
+              v.displayNameSource === "github" ? "github" : "google",
+            );
           }
         } else {
-          // dari localStorage
           const raw = localStorage.getItem("lp_preferensi_v1");
           if (raw) {
             const v = JSON.parse(raw);
-            setNilaiWork(Number(v.workLen ?? nilaiWork));
-            setNilaiShort(Number(v.shortBreakLen ?? nilaiShort));
-            setNilaiLong(Number(v.longBreakLen ?? nilaiLong));
-            setNilaiIntervalLong(Number(v.longBrInterval ?? nilaiIntervalLong));
-            setNilaiVolume(Number(v.volume ?? nilaiVolume));
-            setNilaiLocMode(String(v.locMode ?? nilaiLocMode));
+            setNilaiWork(Number(v.workLen ?? 25));
+            setNilaiShort(Number(v.shortBreakLen ?? 5));
+            setNilaiLong(Number(v.longBreakLen ?? 15));
+            setNilaiIntervalLong(Number(v.longBrInterval ?? 4));
+            setNilaiVolume(Number(v.volume ?? 80));
+            setNilaiLocMode(String(v.locMode ?? "time"));
+            setNilaiDisplayNameSource(
+              v.displayNameSource === "github" ? "github" : "google",
+            );
           }
         }
       } catch (e) {
         console.error(e);
-        setPesanError("Gagal memuat preferensi. Nilai default dipakai.");
-      } finally {
-        setSedangMuat(false);
+        toast({
+          title: "Could not load preferences",
+          description: "Default values are used.",
+          variant: "error",
+        });
       }
     };
     muatPreferensi();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [uidAktif]);
+  }, [toast, uidAktif]);
 
-  // ---------- validasi sederhana ----------
   const validasi = () => {
     const e = [];
     const isInt = (n) => Number.isInteger(Number(n));
     const inRange = (n, a, b) => Number(n) >= a && Number(n) <= b;
 
-    // semua durasi minimal 1 menit
     if (!isInt(nilaiWork) || !inRange(nilaiWork, 1, 600))
-      e.push("Durasi fokus harus 1–600 menit.");
+      e.push("Focus duration must be 1–600 minutes.");
     if (!isInt(nilaiShort) || !inRange(nilaiShort, 1, 600))
-      e.push("Durasi istirahat singkat harus 1–600 menit.");
+      e.push("Short break must be 1–600 minutes.");
     if (!isInt(nilaiLong) || !inRange(nilaiLong, 1, 600))
-      e.push("Durasi istirahat panjang harus 1–600 menit.");
+      e.push("Long break must be 1–600 minutes.");
 
-    // interval long break masuk akal
     if (!isInt(nilaiIntervalLong) || !inRange(nilaiIntervalLong, 2, 12))
-      e.push("Interval long break harus 2–12.");
+      e.push("Long break interval must be 2–12.");
 
-    // volume 0..100
     if (!isInt(nilaiVolume) || !inRange(nilaiVolume, 0, 100))
-      e.push("Volume harus 0–100.");
+      e.push("Volume must be 0–100.");
 
     if (e.length > 0) {
-      setPesanError(e.join(" "));
+      toast({
+        title: "Please check your settings",
+        description: e.join(" "),
+        variant: "error",
+      });
       return false;
     }
-    setPesanError("");
     return true;
   };
 
-  // ---------- simpan preferensi ----------
   const simpanPreferensi = async (ev) => {
     ev?.preventDefault?.();
-    setPesanSukses("");
     if (!validasi()) return;
 
     setSedangSimpan(true);
     try {
+      const preferensi = {
+        workLen: Number(nilaiWork),
+        shortBreakLen: Number(nilaiShort),
+        longBreakLen: Number(nilaiLong),
+        longBrInterval: Number(nilaiIntervalLong),
+        volume: Number(nilaiVolume),
+        locMode: String(nilaiLocMode),
+        displayNameSource: String(nilaiDisplayNameSource),
+      };
+
+      localStorage.setItem("lp_preferensi_v1", JSON.stringify(preferensi));
+
       if (uidAktif) {
-        // Simpan ke Firestore
         await setDoc(
           doc(db, NAMA_KOLEKSI, uidAktif, NAMA_DOKUMEN_PREFERENSI, "app"),
           {
-            workLen: Number(nilaiWork),
-            shortBreakLen: Number(nilaiShort),
-            longBreakLen: Number(nilaiLong),
-            longBrInterval: Number(nilaiIntervalLong),
-            volume: Number(nilaiVolume),
-            locMode: String(nilaiLocMode),
-            z: Date.now(), // timestamp sederhana untuk troubleshooting
+            ...preferensi,
+            z: Date.now(),
           },
-          { merge: true }
-        );
-      } else {
-        // Simpan ke localStorage
-        localStorage.setItem(
-          "lp_preferensi_v1",
-          JSON.stringify({
-            workLen: Number(nilaiWork),
-            shortBreakLen: Number(nilaiShort),
-            longBreakLen: Number(nilaiLong),
-            longBrInterval: Number(nilaiIntervalLong),
-            volume: Number(nilaiVolume),
-            locMode: String(nilaiLocMode),
-          })
+          { merge: true },
         );
       }
 
-      // Commit ke state parent agar Timer langsung ter-update
       setWorkLen?.(Number(nilaiWork));
       setShortBreakLen?.(Number(nilaiShort));
       setLongBreakLen?.(Number(nilaiLong));
@@ -210,18 +174,20 @@ export default function SettingsForm({
       setVolume?.(Number(nilaiVolume));
       setLocMode?.(String(nilaiLocMode));
 
-      setPesanSukses("Pengaturan berhasil disimpan.");
+      onDisplayNameSourceChange?.(String(nilaiDisplayNameSource));
+      toast({ title: "Settings saved", variant: "success" });
     } catch (e) {
       console.error(e);
-      setPesanError(
-        "Gagal menyimpan pengaturan. Periksa koneksi dan coba lagi."
-      );
+      toast({
+        title: "Could not save settings",
+        description: "Check your connection and try again.",
+        variant: "error",
+      });
     } finally {
       setSedangSimpan(false);
     }
   };
 
-  // ---------- reset ke nilai bawaan ----------
   const resetKeBawaan = () => {
     setNilaiWork(25);
     setNilaiShort(5);
@@ -229,61 +195,21 @@ export default function SettingsForm({
     setNilaiIntervalLong(4);
     setNilaiVolume(80);
     setNilaiLocMode("time");
-    setPesanSukses("");
-    setPesanError("");
+    setNilaiDisplayNameSource("google");
+    toast({ title: "Settings reset to defaults" });
   };
 
-  // ---------- reset posisi draggable ----------
-  const resetPosisiTimer = () => {
-    try {
-      setTimerPosition?.({ x: 0, y: 0 });
-      setPesanSukses("Posisi Timer direset.");
-    } catch (error) {
-      console.error("SettingsForm: gagal mereset posisi Timer:", error);
-      setPesanError("Gagal mereset posisi Timer (fungsi tidak tersedia).");
-    }
-  };
-
-  const resetPosisiStatistik = () => {
-    try {
-      setStatsPosition?.({ x: 0, y: 0 });
-      setPesanSukses("Posisi Statistik direset.");
-    } catch (error) {
-      console.error("SettingsForm: gagal mereset posisi Statistik:", error);
-      setPesanError("Gagal mereset posisi Statistik (fungsi tidak tersedia).");
-    }
-  };
-
-  // ---------- preview bunyi ----------
-  const cobaBunyi = () => {
-    try {
-      if (!refSfx.current) return;
-      refSfx.current.currentTime = 0;
-      refSfx.current.volume = Math.min(
-        Math.max(Number(nilaiVolume || 0) / 100, 0),
-        1
-      );
-      refSfx.current.play().catch((error) => {
-        console.warn("SettingsForm: browser menolak memutar bunyi percobaan:", error);
-      });
-    } catch (e) {
-      console.error(e);
-      setPesanError("Tidak dapat memutar bunyi percobaan.");
-    }
-  };
-
-  // ---------- isi form ----------
   return (
-    <div className={`Sf pixel-card pixel-card--borderless ${className}`}>
+    <div className={`Sf ${className}`}>
       <form className="Sf__inner" onSubmit={simpanPreferensi}>
-        {/* Header */}
-        <div className="Sf__section-title">Pengaturan Pomodoro</div>
-
         <div className="Sf__grid">
           <div className="Sf__group">
-            <label className="Sf__label">Durasi Fokus (Menit)</label>
+            <label className="Sf__label" htmlFor="sf-fokus">
+              Focus (min)
+            </label>
             <input
-              className="Sf__number"
+              id="sf-fokus"
+              className="ui-input Sf__number"
               type="number"
               value={nilaiWork}
               onChange={(e) => setNilaiWork(e.target.value)}
@@ -292,11 +218,12 @@ export default function SettingsForm({
             />
           </div>
           <div className="Sf__group">
-            <label className="Sf__label">
-              Durasi Istirahat Singkat (Menit)
+            <label className="Sf__label" htmlFor="sf-istirahat-singkat">
+              Short break (min)
             </label>
             <input
-              className="Sf__number"
+              id="sf-istirahat-singkat"
+              className="ui-input Sf__number"
               type="number"
               value={nilaiShort}
               onChange={(e) => setNilaiShort(e.target.value)}
@@ -305,11 +232,12 @@ export default function SettingsForm({
             />
           </div>
           <div className="Sf__group">
-            <label className="Sf__label">
-              Durasi Istirahat Panjang (Menit)
+            <label className="Sf__label" htmlFor="sf-istirahat-panjang">
+              Long break (min)
             </label>
             <input
-              className="Sf__number"
+              id="sf-istirahat-panjang"
+              className="ui-input Sf__number"
               type="number"
               value={nilaiLong}
               onChange={(e) => setNilaiLong(e.target.value)}
@@ -318,9 +246,12 @@ export default function SettingsForm({
             />
           </div>
           <div className="Sf__group">
-            <label className="Sf__label">Interval Long Break</label>
+            <label className="Sf__label" htmlFor="sf-interval">
+              Long break every (sessions)
+            </label>
             <input
-              className="Sf__number"
+              id="sf-interval"
+              className="ui-input Sf__number"
               type="number"
               value={nilaiIntervalLong}
               onChange={(e) => setNilaiIntervalLong(e.target.value)}
@@ -329,9 +260,13 @@ export default function SettingsForm({
             />
           </div>
           <div className="Sf__group">
-            <label className="Sf__label">Volume Notifikasi</label>
+            <label className="Sf__label" htmlFor="sf-volume">
+              Alarm volume
+            </label>
             <input
-              className="Sf__range"
+              id="sf-volume"
+              className="ui-slider Sf__range"
+              style={{ "--isi": `${nilaiVolume}%` }}
               type="range"
               min="0"
               max="100"
@@ -340,54 +275,96 @@ export default function SettingsForm({
             />
           </div>
           <div className="Sf__group">
-            <label className="Sf__label">Info</label>
+            <label className="Sf__label" htmlFor="sf-widget">
+              Top bar widget
+            </label>
             <select
-              className="Sf__select"
+              id="sf-widget"
+              className="ui-input Sf__select"
               value={nilaiLocMode}
               onChange={(e) => setNilaiLocMode(e.target.value)}
             >
-              <option value="time">Waktu Real-Time</option>
-              <option value="weather">Cuaca</option>
+              <option value="time">Clock</option>
+              <option value="weather">Weather</option>
+            </select>
+          </div>
+          <div className="Sf__group">
+            <label className="Sf__label" htmlFor="sf-nama">
+              Display name from
+            </label>
+            <select
+              id="sf-nama"
+              className="ui-input Sf__select"
+              value={nilaiDisplayNameSource}
+              onChange={(e) => setNilaiDisplayNameSource(e.target.value)}
+            >
+              <option value="google">Google</option>
+              <option value="github">GitHub</option>
             </select>
           </div>
         </div>
 
-        {/* Footer Actions */}
         <div className="Sf__actions">
-          <button className="Sf__btn" type="button" onClick={resetKeBawaan}>
-            Reset
+          <button
+            className="ui-tombol Sf__btn"
+            type="button"
+            onClick={resetKeBawaan}
+          >
+            reset
           </button>
           <button
-            className="Sf__btn Sf__btn--primary"
+            className="ui-tombol ui-tombol--utama Sf__btn"
             type="submit"
             disabled={sedangSimpan}
           >
-            {sedangSimpan ? "Menyimpan..." : "Simpan"}
+            {sedangSimpan ? "saving..." : "save"}
           </button>
-          <button
-            className="Sf__btn Sf__btn--secondary"
-            type="button"
-            onClick={async () => {
-              try {
-                await signOut(auth);
-              } catch (error) {
-                console.error("SettingsForm: gagal logout Firebase:", error);
-              }
-              try {
-                logoutGitHub();
-                onLogoutGitHub?.();
-              } catch (error) {
-                console.error("SettingsForm: gagal logout GitHub:", error);
-              }
-            }}
-          >
-            Log Out
-          </button>
+          {googleUser || githubUser ? (
+            <button
+              className="ui-tombol ui-tombol--bahaya Sf__btn"
+              type="button"
+              onClick={async () => {
+                if (googleUser) {
+                  try {
+                    await signOut(auth);
+                    toast({
+                      title: "Logged out of Google",
+                      variant: "success",
+                    });
+                  } catch (error) {
+                    console.error("SettingsForm: gagal logout Firebase:", error);
+                    toast({
+                      title: "Google logout failed",
+                      variant: "error",
+                    });
+                  }
+                  return;
+                }
+                if (githubUser) {
+                  try {
+                    await logoutGitHub();
+                    onLogoutGitHub?.();
+                    toast({
+                      title: "Logged out of GitHub",
+                      variant: "success",
+                    });
+                  } catch (error) {
+                    console.error("SettingsForm: gagal logout GitHub:", error);
+                    toast({
+                      title: "GitHub logout failed",
+                      variant: "error",
+                    });
+                  }
+                }
+              }}
+            >
+              {googleUser ? "Log out Google" : "Log out GitHub"}
+            </button>
+          ) : null}
         </div>
-
-        {pesanError && <div className="Sf__error">{pesanError}</div>}
-        {pesanSukses && <div className="Sf__success">{pesanSukses}</div>}
       </form>
     </div>
   );
 }
+
+export default SettingsForm;

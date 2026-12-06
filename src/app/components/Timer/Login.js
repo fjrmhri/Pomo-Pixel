@@ -2,13 +2,17 @@ import { useState } from "react";
 import { doc, setDoc } from "firebase/firestore";
 import { signInWithPopup } from "firebase/auth";
 import { auth, db, googleProvider } from "../../firebase";
+import { redirectToGitHub, getRedirectUriInfo } from "../../github";
+import { useToast } from "../ui/useToast";
 
-function Login({ setIsLoggedIn }) {
+// Peringatan konfigurasi OAuth hanya ditampilkan saat development.
+const MODE_DEV = process.env.NODE_ENV !== "production";
+
+function Login({ googleUser, githubUser }) {
   const [sedangMemuat, setSedangMemuat] = useState(false);
-  const [errorMessage, setErrorMessage] = useState("");
+  const { toast } = useToast();
 
   const handleLoginGoogle = async () => {
-    setErrorMessage("");
     setSedangMemuat(true);
     try {
       const result = await signInWithPopup(auth, googleProvider);
@@ -23,40 +27,142 @@ function Login({ setIsLoggedIn }) {
             email: user.email || "",
             updatedAt: new Date(),
           },
-          { merge: true }
+          { merge: true },
         );
       }
-
-      setIsLoggedIn?.(true);
     } catch (error) {
-      setErrorMessage("Gagal login: " + error.message);
       console.error("Login: gagal login pengguna:", error);
+      toast({
+        title: "Google login failed",
+        description: error?.message || "Please try again in a moment.",
+        variant: "error",
+      });
     } finally {
       setSedangMemuat(false);
     }
   };
 
+  const handleLoginGitHub = () => {
+    try {
+      const info = getRedirectUriInfo();
+      if (!info.clientIdProvided) {
+        console.warn(
+          "[Login] NEXT_PUBLIC_GITHUB_CLIENT_ID tidak ditemukan saat login GitHub dipicu",
+        );
+        toast({
+          title: "GitHub login is not available",
+          description: "GitHub sign-in has not been configured yet.",
+          variant: "error",
+        });
+        return;
+      }
+      const started = redirectToGitHub();
+      if (!started) {
+        toast({
+          title: "GitHub login failed",
+          description: "GitHub authentication could not start.",
+          variant: "error",
+        });
+      }
+    } catch (e) {
+      console.error(e);
+      toast({
+        title: "GitHub login failed",
+        description: "Something went wrong while starting GitHub login.",
+        variant: "error",
+      });
+    }
+  };
+
+  const namaTerhubung =
+    (googleUser &&
+      (googleUser.displayName || googleUser.email || "Pengguna")) ||
+    (githubUser && (githubUser.name || githubUser.login));
+
+  // If both providers are connected, no need to show login menu
+  if (googleUser && githubUser) {
+    return null;
+  }
+
   return (
-    <div className="pixel-card pixel-card--borderless w-full h-full overflow-y-auto max-w-md mx-auto p-6">
-      <div className="Sf__section-title">Login</div>
+    <div className="w-full h-full overflow-y-auto max-w-md mx-auto px-2 pb-2">
       <div className="flex flex-col gap-4">
-        <button
-          type="button"
-          onClick={handleLoginGoogle}
-          className="Sf__btn Sf__btn--primary w-full mt-2"
-          disabled={sedangMemuat}
+        <div
+          className="text-sm text-center"
+          style={{ color: "var(--overlay-foreground)" }}
         >
-          {sedangMemuat ? "Loading..." : "Login with Google"}
-        </button>
-        <p className="text-xs text-center text-[color:var(--overlay-foreground)]">
-          Gunakan akun Google Anda untuk masuk dan sinkronkan progres.
-        </p>
-      </div>
-      {errorMessage && (
-        <div className="text-red-400 text-xs mt-3 text-center">
-          {errorMessage}
+          {namaTerhubung ? `Logged in as: ${namaTerhubung}` : ""}
         </div>
-      )}
+
+        {/* Show only necessary buttons based on state */}
+        {!googleUser && (
+          <button
+            type="button"
+            onClick={handleLoginGoogle}
+            className="ui-tombol ui-tombol--blok Sf__btn"
+            disabled={sedangMemuat}
+          >
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "0.5rem",
+              }}
+            >
+              <span
+                className="ui-ikon"
+                style={{ "--ikon": 'url("/images/login.png")' }}
+                aria-hidden="true"
+              />
+              {sedangMemuat ? "Loading..." : "Log in with Google"}
+            </span>
+          </button>
+        )}
+
+        {!githubUser && (
+          <>
+            {(() => {
+              const info = getRedirectUriInfo();
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleLoginGitHub}
+                    className="ui-tombol ui-tombol--blok Sf__btn"
+                  >
+                    <span
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.5rem",
+                      }}
+                    >
+                      <span
+                className="ui-ikon"
+                style={{ "--ikon": 'url("/images/github.png")' }}
+                aria-hidden="true"
+              />
+                      Log in with GitHub
+                    </span>
+                  </button>
+                  {MODE_DEV && !info.clientIdProvided && (
+                    <div className="Sf__catatan-dev">
+                      [dev] NEXT_PUBLIC_GITHUB_CLIENT_ID is not set; GitHub
+                      OAuth is disabled.
+                    </div>
+                  )}
+                  {MODE_DEV && info.usingFallbackRedirect && (
+                    <div className="Sf__catatan-dev">
+                      [dev] NEXT_PUBLIC_GITHUB_REDIRECT_URI is not set; using
+                      the automatic fallback redirect.
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </>
+        )}
+      </div>
     </div>
   );
 }

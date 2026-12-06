@@ -6,24 +6,28 @@ import "../../styles/LocationWidget.css";
 /**
  * LocationWidget
  * ------------------------------------------------------------------
- * Meminta izin lokasi sekali saat mount. Jika diizinkan, widget menampilkan
- * jam real-time atau cuaca (mode ditentukan lewat pengaturan aplikasi).
+ * Menampilkan jam real-time atau cuaca (mode ditentukan lewat pengaturan aplikasi).
  * - Jam diperbarui tiap detik.
  * - Cuaca diambil dari API open-meteo.com berdasarkan koordinat pengguna.
  */
 export default function LocationWidget({ mode, className = "" }) {
-  const [permission, setPermission] = useState("pending"); // pending | granted | denied
+  const [permission, setPermission] = useState("idle"); // idle | pending | granted | denied
   const [coords, setCoords] = useState(null);
-  const [clock, setClock] = useState(() => new Date());
+  // null saat prerender agar teks server & klien sama (hindari hydration mismatch).
+  const [clock, setClock] = useState(null);
   const [weather, setWeather] = useState(null);
 
-  // Minta geolocation saat pertama kali
+  // Minta geolocation hanya ketika mode cuaca aktif.
   useEffect(() => {
+    if (mode !== "weather") return;
     if (!navigator.geolocation) {
       setPermission("denied");
-      console.warn("LocationWidget: geolocation tidak tersedia pada browser ini.");
+      console.warn(
+        "LocationWidget: geolocation tidak tersedia pada browser ini.",
+      );
       return;
     }
+    setPermission("pending");
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setPermission("granted");
@@ -35,13 +39,14 @@ export default function LocationWidget({ mode, className = "" }) {
       (error) => {
         setPermission("denied");
         console.warn("LocationWidget: gagal mendapatkan izin lokasi:", error);
-      }
+      },
     );
-  }, []);
+  }, [mode]);
 
   // Update jam tiap detik ketika mode time
   useEffect(() => {
     if (mode !== "time") return;
+    setClock(new Date());
     const id = setInterval(() => setClock(new Date()), 1000);
     return () => clearInterval(id);
   }, [mode]);
@@ -52,7 +57,7 @@ export default function LocationWidget({ mode, className = "" }) {
     const controller = new AbortController();
     fetch(
       `https://api.open-meteo.com/v1/forecast?latitude=${coords.lat}&longitude=${coords.lon}&current_weather=true`,
-      { signal: controller.signal }
+      { signal: controller.signal },
     )
       .then((r) => r.json())
       .then((d) => setWeather(d.current_weather))
@@ -64,18 +69,19 @@ export default function LocationWidget({ mode, className = "" }) {
     return () => controller.abort();
   }, [permission, mode, coords]);
 
-  // Jika izin lokasi belum diberikan atau mode tidak valid, tidak tampilkan widget
-  if (permission !== "granted" || (mode !== "time" && mode !== "weather"))
-    return null;
+  if (mode !== "time" && mode !== "weather") return null;
+  if (mode === "weather" && permission !== "granted") return null;
 
   return (
-    <div className={`Loc ${className}`}>
+    <div className={`ui-panel Loc ${className}`}>
       <div className="Loc__content">
         {mode === "time"
-          ? clock.toLocaleTimeString()
+          ? clock
+            ? clock.toLocaleTimeString("en-US")
+            : "--:--:--"
           : weather
-          ? `${weather.temperature}°C`
-          : "Loading..."}
+            ? `${weather.temperature}°C`
+            : "Loading..."}
       </div>
     </div>
   );

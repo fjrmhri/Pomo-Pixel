@@ -43,7 +43,7 @@ export default function Wallpaper({
   onGagalMuat,
   className = "",
 }) {
-  // Terjemahkan path Windows (D:\\tes\\music-player\\public\\images\\...) menjadi URL publik Next: /images/...
+  // Normalisasi sumber menjadi URL publik Next: /images/...
   const sumberFinal = useMemo(() => {
     if (!src || typeof src !== "string" || src.trim() === "") {
       return "/images/background.jpg";
@@ -56,7 +56,7 @@ export default function Wallpaper({
 
   const bypassOptimization = useMemo(
     () => /\.gif$/i.test(sumberFinal),
-    [sumberFinal]
+    [sumberFinal],
   );
 
   const [gagal, setGagal] = useState(false);
@@ -84,16 +84,18 @@ export default function Wallpaper({
       className={`Wallpaper ${className}`}
       // Gunakan CSS variable untuk filter brightness agar mudah dikontrol
       style={{ ["--kecerahan"]: kecerahan }}
-      aria-label="Latar belakang halaman"
+      aria-label="Page background"
     >
       {gagal ? (
         // Tampilan fallback jika gambar gagal dimuat
         <div className="Wallpaper__fallback" role="alert">
           <p className="Wallpaper__fallback-teks">
-            Gagal memuat wallpaper: <span className="Wallpaper__path">{sumberFinal}</span>
+            Could not load wallpaper:{" "}
+            <span className="Wallpaper__path">{sumberFinal}</span>
           </p>
           <p className="Wallpaper__fallback-hint">
-            Pastikan file ada di <code>/public/images</code> dan nama filenya benar.
+            Make sure the file exists in <code>/public/images</code> and the
+            file name is correct.
           </p>
         </div>
       ) : (
@@ -101,11 +103,11 @@ export default function Wallpaper({
           src={sumberFinal}
           alt={alt}
           fill
-          // Ukuran responsif supaya Next optimalkan pemuatan
           sizes="100vw"
           priority={prioritas}
+          quality={bypassOptimization ? undefined : 75}
           unoptimized={bypassOptimization}
-          // Kelas untuk object-fit cover + efek fade-in
+          placeholder="empty"
           className={[
             "Wallpaper__img",
             siap ? "Wallpaper__img--tampil" : "Wallpaper__img--loading",

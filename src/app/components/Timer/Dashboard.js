@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import "../../styles/Dashboard.css";
+import { useToast } from "../ui/useToast";
 
 const OPSI = [
-  { kunci: "work", label: "fokus", deskripsi: "Sesi fokus (kerja)" },
-  { kunci: "short", label: "istirahat", deskripsi: "Istirahat singkat" },
-  { kunci: "long", label: "panjang", deskripsi: "Istirahat panjang" },
+  { kunci: "work", label: "focus", deskripsi: "Focus session (1)" },
+  { kunci: "short", label: "short break", deskripsi: "Short break (2)" },
+  { kunci: "long", label: "long break", deskripsi: "Long break (3)" },
 ];
 
 export default function Dashboard({
@@ -14,21 +15,31 @@ export default function Dashboard({
   setPeriodeAktif,
   className = "",
 }) {
-  const [pesanKesalahan, setPesanKesalahan] = useState("");
+  const { toast } = useToast();
 
-  const gantiPeriode = (kunci) => {
-    setPesanKesalahan("");
-    if (typeof setPeriodeAktif !== "function") {
-      setPesanKesalahan("Fungsi setPeriodeAktif belum dipasang dari parent.");
-      return;
-    }
-    try {
-      setPeriodeAktif(kunci);
-    } catch (e) {
-      console.error("Gagal mengubah periode:", e);
-      setPesanKesalahan("Terjadi masalah saat mengubah periode. Coba lagi.");
-    }
-  };
+  const gantiPeriode = useCallback(
+    (kunci) => {
+      if (typeof setPeriodeAktif !== "function") {
+        toast({
+          title: "Cannot change session",
+          description: "The session handler is not available yet.",
+          variant: "error",
+        });
+        return;
+      }
+      try {
+        setPeriodeAktif(kunci);
+      } catch (e) {
+        console.error("Gagal mengubah periode:", e);
+        toast({
+          title: "Could not change session",
+          description: "Please try again in a moment.",
+          variant: "error",
+        });
+      }
+    },
+    [setPeriodeAktif, toast],
+  );
 
   // keyboard shortcut
   useEffect(() => {
@@ -42,8 +53,7 @@ export default function Dashboard({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [gantiPeriode]);
 
   return (
     <div className={`Db__bungkus ${className}`}>
@@ -52,16 +62,17 @@ export default function Dashboard({
         <div
           className="Db__tabs"
           role="tablist"
-          aria-label="Pilih sesi pomodoro"
+          aria-label="Choose pomodoro session"
         >
           {OPSI.map((o) => {
             const aktif = periodeAktif === o.kunci;
             return (
               <button
                 key={o.kunci}
+                type="button"
                 role="tab"
                 aria-selected={aktif}
-                className={`Db__tab ${aktif ? "is-aktif" : ""}`}
+                className="ui-tombol Db__tab"
                 onClick={() => gantiPeriode(o.kunci)}
                 title={o.deskripsi}
               >
@@ -70,13 +81,6 @@ export default function Dashboard({
             );
           })}
         </div>
-
-        {/* Pesan error kecil */}
-        {pesanKesalahan && (
-          <div className="Db__error" role="alert">
-            {pesanKesalahan}
-          </div>
-        )}
       </div>
     </div>
   );

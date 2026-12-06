@@ -12,12 +12,24 @@
  * Catatan:
  * - Variabel & pesan dalam Bahasa Indonesia.
  * - CSS dipisahkan di src/app/styles/MusicPlayer.css
- * - Komponen toleran terhadap props ekstra (misal dari implementasi lama),
- *   sehingga bila page.js lama masih mengirim prop lain, tidak akan error.
+ * - Logika murni (daftar lagu, validasi genre, indeks) ada di lib/musik.js
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../../styles/MusicPlayer.css";
+import { useToast } from "../ui/useToast";
+import IkonPixel from "../ui/IkonPixel";
+import {
+  BATAS_GALAT_BERUNTUN,
+  SEMUA,
+  bangunDaftarLagu,
+  daftarGenre,
+  galatPlayDiabaikan,
+  hitungIndeksBerikut,
+  hitungIndeksSebelumnya,
+  saringLagu,
+  validasiGenre,
+} from "../../lib/musik";
 
 // ---------- Utilitas format waktu (mm:ss) ----------
 const formatDetik = (totalDetik) => {
@@ -29,45 +41,24 @@ const formatDetik = (totalDetik) => {
   return `${mm}:${ss}`;
 };
 
-// ---------- Bangun daftar lagu dari struktur public/tracks ----------
-const daftarGenre = [
-  { nama: "chill", pola: "chill_{i}.mp3", jumlah: 30 },
-  { nama: "jazzy", pola: "jazzy_{i}.mp3", jumlah: 30 },
-  { nama: "sleepy", pola: "sleepy_{i}.mp3", jumlah: 30 },
-];
-
-const bangunDaftarLagu = () => {
-  const hasil = [];
-  for (const g of daftarGenre) {
-    for (let i = 1; i <= g.jumlah; i++) {
-      // contoh hasil: /tracks/chill/chill_1.mp3
-      const namaFile = g.pola.replace("{i}", i);
-      const url = `/tracks/${g.nama}/${namaFile}`;
-      hasil.push({
-        judul: `${g.nama} ${i}`,
-        url,
-        genre: g.nama,
-      });
-    }
-  }
-  return hasil;
-};
-
-const SEMUA = "semua"; // opsi filter untuk semua genre
-
 export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
+  const { toast } = useToast();
   // ---------- Refs & State utama ----------
   const refAudio = useRef(null);
   const refSfx = useRef(null); // efek klik singkat (bukan ambient loop)
+  const refHandleBerikut = useRef(() => {});
+  const refSfxTimeout = useRef(null);
+  const refInginMain = useRef(false); // niat pemutaran, terbaca sinkron oleh efek
+  const refGalatBeruntun = useRef(0);
 
   const [daftarLagu] = useState(() => bangunDaftarLagu());
   const [genreTerpilih, setGenreTerpilih] = useState(SEMUA);
 
   // Saring daftar lagu berdasarkan genre
-  const daftarTersaring = useMemo(() => {
-    if (genreTerpilih === SEMUA) return daftarLagu;
-    return daftarLagu.filter((l) => l.genre === genreTerpilih);
-  }, [genreTerpilih, daftarLagu]);
+  const daftarTersaring = useMemo(
+    () => saringLagu(daftarLagu, genreTerpilih),
+    [genreTerpilih, daftarLagu],
+  );
 
   // Indeks lagu aktif (dalam daftar tersaring)
   const [indeksLagu, setIndeksLagu] = useState(0);
@@ -75,13 +66,18 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
   const laguSaatIni = daftarTersaring[indeksLagu];
 
   // Kontrol pemutaran
-  const [sedangMain, setSedangMain] = useState(false);
+  const [sedangMain, setSedangMainState] = useState(false);
   const [volumeMusik, setVolumeMusik] = useState(70); // 0 - 100
   const [waktuSaatIni, setWaktuSaatIni] = useState(0); // detik
   const [durasiDetik, setDurasiDetik] = useState(0); // detik
   const [acakAktif, setAcakAktif] = useState(false);
   const [ulangAktif, setUlangAktif] = useState(false);
-  const [pesanKesalahan, setPesanKesalahan] = useState("");
+  const [audioSiap, setAudioSiap] = useState(false);
+
+  const setSedangMain = useCallback((nilai) => {
+    refInginMain.current = nilai;
+    setSedangMainState(nilai);
+  }, []);
 
   // ---------- Persist beberapa setelan ke localStorage ----------
   useEffect(() => {
@@ -96,18 +92,22 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
         if (typeof parsed.ulangAktif === "boolean")
           setUlangAktif(parsed.ulangAktif);
         if (typeof parsed.genreTerpilih === "string")
-          setGenreTerpilih(parsed.genreTerpilih);
+          setGenreTerpilih(validasiGenre(parsed.genreTerpilih));
       }
     } catch (e) {
       console.warn("Gagal membaca setelan dari localStorage:", e);
+      toast({
+        title: "Could not load player settings",
+        variant: "error",
+      });
     }
-  }, []);
+  }, [toast]);
 
   useEffect(() => {
     try {
       localStorage.setItem(
         "mp_setelan",
-        JSON.stringify({ volumeMusik, acakAktif, ulangAktif, genreTerpilih })
+        JSON.stringify({ volumeMusik, acakAktif, ulangAktif, genreTerpilih }),
       );
     } catch (e) {
       console.warn("Gagal menyimpan setelan ke localStorage:", e);
@@ -129,25 +129,14 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
     const onLoadedMetadata = () => {
       setDurasiDetik(el.duration || 0);
       setWaktuSaatIni(0);
-      // autoplay ketika user sebelumnya sudah menekan play
-      if (sedangMain) {
-        el
-          .play()
-          .then(() => {
-            setSedangMain(true);
-          })
-          .catch(() => {
-            // autoplay mungkin diblokir — update status dan beri pesan
-            setSedangMain(false);
-            setPesanKesalahan(
-              "Tidak dapat mulai otomatis. Coba tekan tombol Play."
-            );
-          });
-      }
     };
 
     const onTimeUpdate = () => {
       setWaktuSaatIni(el.currentTime || 0);
+    };
+
+    const onPlaying = () => {
+      refGalatBeruntun.current = 0;
     };
 
     const onEnded = () => {
@@ -157,120 +146,164 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
         el.play().catch(() => {});
         return;
       }
-      // pindah ke lagu berikutnya
-      handleBerikut();
+      // pindah ke lagu berikutnya (via ref to avoid TDZ)
+      try {
+        refHandleBerikut.current();
+      } catch {}
     };
 
     const onError = () => {
-      setPesanKesalahan("Gagal memuat lagu, melewati ke lagu berikutnya.");
-      // skip otomatis
-      handleBerikut(true);
+      if (!el.getAttribute("src")) return;
+      refGalatBeruntun.current += 1;
+      if (refGalatBeruntun.current >= BATAS_GALAT_BERUNTUN) {
+        setSedangMain(false);
+        toast({
+          title: "Playback stopped",
+          description: "Several tracks failed to load. Check your connection.",
+          variant: "error",
+        });
+        return;
+      }
+      toast({
+        title: "Track failed to load",
+        description: "Skipping to the next track.",
+        variant: "error",
+      });
+      try {
+        refHandleBerikut.current();
+      } catch {}
     };
 
     el.addEventListener("loadedmetadata", onLoadedMetadata);
     el.addEventListener("timeupdate", onTimeUpdate);
+    el.addEventListener("playing", onPlaying);
     el.addEventListener("ended", onEnded);
     el.addEventListener("error", onError);
 
     return () => {
       el.removeEventListener("loadedmetadata", onLoadedMetadata);
       el.removeEventListener("timeupdate", onTimeUpdate);
+      el.removeEventListener("playing", onPlaying);
       el.removeEventListener("ended", onEnded);
       el.removeEventListener("error", onError);
     };
-  }, [sedangMain, ulangAktif]); // dep: status pemutaran & repeat
+  }, [toast, ulangAktif, setSedangMain]);
 
   useEffect(() => {
     return aturEventAudio();
   }, [aturEventAudio, laguSaatIni?.url]);
 
+  // Satu jalur pemuatan: perubahan atribut src yang memuat lagu; di sini hanya
+  // memulai pemutaran bila pengguna sedang memutar.
+  useEffect(() => {
+    const el = refAudio.current;
+    if (!el || !audioSiap || !laguSaatIni?.url) return;
+
+    setWaktuSaatIni(0);
+    setDurasiDetik(0);
+
+    if (!refInginMain.current) return;
+
+    el.play().catch((galat) => {
+      if (galatPlayDiabaikan(galat)) return;
+      setSedangMain(false);
+      toast({
+        title: "Playback failed",
+        description: "Press play to continue.",
+        variant: "error",
+      });
+    });
+  }, [audioSiap, laguSaatIni?.url, setSedangMain, toast]);
+
   // ---------- Kontrol dasar ----------
   const mainkanSfxSingkat = useCallback((durasiMs = 280) => {
     const el = refSfx.current;
-    if (!el) return;
+    if (!el || !audioSiap) return;
     try {
+      if (refSfxTimeout.current) {
+        clearTimeout(refSfxTimeout.current);
+      }
       el.currentTime = 0;
       el.volume = 0.35; // jangan terlalu keras
-      el.play().then(() => {
-        setTimeout(() => {
-          try {
-            el.pause();
-          } catch {}
-        }, durasiMs);
-      });
+      el.play()
+        .then(() => {
+          refSfxTimeout.current = setTimeout(() => {
+            try {
+              el.pause();
+            } catch {}
+            refSfxTimeout.current = null;
+          }, durasiMs);
+        })
+        .catch(() => {});
     } catch {}
-  }, []);
+  }, [audioSiap]);
 
-  const handleToggleMain = () => {
+  const handleToggleMain = useCallback(() => {
     const el = refAudio.current;
     if (!el) return;
+    refGalatBeruntun.current = 0;
 
-    // reset pesan error saat user berinteraksi
-    setPesanKesalahan("");
+    if (!audioSiap) {
+      setAudioSiap(true);
+      setSedangMain(true);
+      return;
+    }
 
     if (sedangMain) {
       el.pause();
       setSedangMain(false);
     } else {
-      el.play()
-        .then(() => {
-          setSedangMain(true);
-        })
-        .catch(() => {
-          // autoplay diblokir; user perlu klik kembali
-          setPesanKesalahan(
-            "Tidak dapat mulai otomatis. Coba tekan tombol Play."
-          );
+      setSedangMain(true);
+      // Elemen yang sudah berstatus galat tidak memuat ulang sendiri.
+      if (el.error) el.load();
+      el.play().catch((galat) => {
+        if (galatPlayDiabaikan(galat)) return;
+        setSedangMain(false);
+        toast({
+          title: "Playback failed",
+          description: "Press play to try again.",
+          variant: "error",
         });
+      });
     }
-  };
+  }, [audioSiap, sedangMain, setSedangMain, toast]);
 
-  const pilihIndeksBerikutAcak = () => {
-    if (daftarTersaring.length <= 1) return 0;
-    let next = indeksLagu;
-    // cari indeks berbeda dari sekarang
-    while (next === indeksLagu) {
-      next = Math.floor(Math.random() * daftarTersaring.length);
-    }
-    return next;
-  };
-
-  const handleBerikut = (dariError = false) => {
+  const handleBerikut = useCallback(() => {
     mainkanSfxSingkat();
     setWaktuSaatIni(0);
     setDurasiDetik(0);
 
-    setIndeksLagu((idx) => {
-      const nextIdx = acakAktif
-        ? pilihIndeksBerikutAcak()
-        : (idx + 1) % daftarTersaring.length;
-      return nextIdx;
-    });
+    setIndeksLagu((idx) =>
+      hitungIndeksBerikut({
+        indeks: idx,
+        jumlah: daftarTersaring.length,
+        acak: acakAktif,
+      }),
+    );
+  }, [mainkanSfxSingkat, acakAktif, daftarTersaring.length]);
 
-    // jika sedangMain, coba teruskan otomatis ke lagu berikutnya
-    const el = refAudio.current;
-    if (el && sedangMain && !dariError) {
-      // biarkan event loadedmetadata yang akan memanggil .play()
-      // untuk menghindari race condition.
-    }
-  };
+  // keep latest reference so audio events can call it without depending on
+  // the function during initialization (prevents TDZ during SSR/dev).
+  useEffect(() => {
+    refHandleBerikut.current = handleBerikut;
+  }, [handleBerikut]);
 
-  const handleSebelumnya = () => {
+  const handleSebelumnya = useCallback(() => {
     mainkanSfxSingkat();
     setWaktuSaatIni(0);
 
-    setIndeksLagu((idx) => {
-      if (acakAktif) return pilihIndeksBerikutAcak();
-      const prev = idx - 1;
-      return prev < 0 ? daftarTersaring.length - 1 : prev;
-    });
-  };
+    setIndeksLagu((idx) =>
+      hitungIndeksSebelumnya({
+        indeks: idx,
+        jumlah: daftarTersaring.length,
+        acak: acakAktif,
+      }),
+    );
+  }, [mainkanSfxSingkat, acakAktif, daftarTersaring.length]);
 
   const handleUbahGenre = (e) => {
-    const nilai = e.target.value;
-    setGenreTerpilih(nilai);
+    setGenreTerpilih(validasiGenre(e.target.value));
     setIndeksLagu(0); // reset ke lagu pertama di genre terpilih
-    setPesanKesalahan("");
   };
 
   const handleSeek = (e) => {
@@ -293,15 +326,16 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
   // ---------- Keyboard shortcut ----------
   useEffect(() => {
     const onKey = (ev) => {
+      if (ev.defaultPrevented) return;
       // hindari jika user mengetik di input
       const tag = (ev.target?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || ev.target?.isContentEditable)
+      if (
+        ["input", "textarea", "select", "button"].includes(tag) ||
+        ev.target?.isContentEditable
+      )
         return;
 
-      if (ev.code === "Space") {
-        ev.preventDefault();
-        handleToggleMain();
-      } else if (ev.code === "ArrowRight") {
+      if (ev.code === "ArrowRight") {
         ev.preventDefault();
         handleBerikut();
       } else if (ev.code === "ArrowLeft") {
@@ -311,7 +345,64 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleBerikut, handleSebelumnya, sedangMain]);
+  }, [handleBerikut, handleSebelumnya]);
+
+  // ---------- Audio recovery after sleep/freeze ----------
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        // Tab kembali visible - coba resume audio jika seharusnya playing
+        const el = refAudio.current;
+        if (!el || !sedangMain) return;
+
+        // Jika seharusnya playing tapi paused, coba resume (best-effort)
+        if (el.paused) {
+          el.play().catch((err) => {
+            if (galatPlayDiabaikan(err)) return;
+            console.warn(
+              "[MusicPlayer] Auto-resume blocked by browser policy:",
+              err?.message || err,
+            );
+            toast({
+              title: "Music stopped",
+              description: "Press play to continue.",
+              variant: "error",
+            });
+          });
+        }
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () =>
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [sedangMain, toast]);
+
+  useEffect(() => {
+    if (audioSiap) return;
+    const aktifkanAudio = () => setAudioSiap(true);
+    const events = ["pointerdown", "keydown", "touchstart"];
+    events.forEach((eventName) =>
+      window.addEventListener(eventName, aktifkanAudio, { once: true, passive: true }),
+    );
+    return () => {
+      events.forEach((eventName) =>
+        window.removeEventListener(eventName, aktifkanAudio),
+      );
+    };
+  }, [audioSiap]);
+
+  useEffect(() => {
+    const audioNode = refAudio.current;
+    const sfxNode = refSfx.current;
+    return () => {
+      if (refSfxTimeout.current) {
+        clearTimeout(refSfxTimeout.current);
+      }
+      audioNode?.pause();
+      sfxNode?.pause();
+    };
+  }, []);
 
   // Progress (0..100)
   const progressPersen = useMemo(() => {
@@ -331,25 +422,29 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
       {/* Elemen audio utama */}
       <audio
         ref={refAudio}
-        src={laguSaatIni?.url}
-        preload="metadata"
-        aria-label="Pemutar musik"
+        src={audioSiap ? laguSaatIni?.url : undefined}
+        preload="none"
+        aria-label="Music player"
       />
 
       {/* SFX singkat (diambil dari /public/effects). BUKAN ambient loop. */}
-      <audio ref={refSfx} src="/effects/keyboard.mp3" preload="auto" />
+      <audio
+        ref={refSfx}
+        src={audioSiap ? "/effects/keyboard.mp3" : undefined}
+        preload="none"
+      />
 
-      <div className="Mp">
+      <div className="ui-panel Mp">
         {/* Judul & info lagu */}
         <div className="Mp__info">
           <div
             className="Mp__judul"
-            title={laguSaatIni?.judul || "Tanpa judul"}
+            title={laguSaatIni?.judul || "Untitled"}
           >
-            {laguSaatIni?.judul || "Tanpa judul"}
+            {laguSaatIni?.judul || "Untitled"}
           </div>
-          <div className="Mp__genre">
-            {genreTerpilih === SEMUA ? "semua genre" : genreTerpilih}
+          <div className="ui-label Mp__genre">
+            {genreTerpilih === SEMUA ? "all genres" : genreTerpilih}
           </div>
         </div>
 
@@ -357,14 +452,15 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
         <div className="Mp__progress">
           <span className="Mp__waktu">{formatDetik(waktuSaatIni)}</span>
           <input
-            className="Mp__slider Mp__slider--progress"
+            className="ui-slider Mp__slider Mp__slider--progress"
+            style={{ "--isi": `${progressPersen}%` }}
             type="range"
             min="0"
             max="100"
             step="0.1"
             value={progressPersen}
             onChange={handleSeek}
-            aria-label="Geser untuk mencari posisi lagu"
+            aria-label="Seek track position"
           />
           <span className="Mp__waktu">{formatDetik(durasiDetik)}</span>
         </div>
@@ -372,29 +468,30 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
         {/* Kontrol utama */}
         <div className="Mp__kontrol">
           <button
-            className="Mp__tombol"
+            type="button"
+            className="ui-tombol Mp__tombol"
             onClick={handleSebelumnya}
-            aria-label="Lagu sebelumnya (←)"
+            aria-label="Previous track (←)"
           >
-            ◀
+            <IkonPixel nama="sebelumnya" />
           </button>
 
           <button
-            className={`Mp__tombol Mp__tombol--utama ${
-              sedangMain ? "is-active" : ""
-            }`}
+            type="button"
+            className="ui-tombol ui-tombol--utama Mp__tombol"
             onClick={handleToggleMain}
-            aria-label={sedangMain ? "Jeda (Space)" : "Putar (Space)"}
+            aria-label={sedangMain ? "Pause music" : "Play music"}
           >
-            {sedangMain ? "❚❚" : "▶"}
+            <IkonPixel nama={sedangMain ? "jeda" : "putar"} />
           </button>
 
           <button
-            className="Mp__tombol"
+            type="button"
+            className="ui-tombol Mp__tombol"
             onClick={handleBerikut}
-            aria-label="Lagu berikutnya (→)"
+            aria-label="Next track (→)"
           >
-            ▶
+            <IkonPixel nama="berikutnya" />
           </button>
         </div>
 
@@ -402,41 +499,43 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
         <div className="Mp__opsi">
           <div className="Mp__opsi-left">
             <button
-              className="Mp__wallpaper-btn"
+              className="ui-tombol ui-tombol--kecil Mp__wallpaper-btn"
               onClick={onGantiWallpaper}
               type="button"
-              aria-label="Ganti wallpaper"
+              aria-label="Change wallpaper"
+              title="Change wallpaper"
             >
               {namaWallpaper}
             </button>
-            <label className="Mp__label" htmlFor="volume-musik">
+            <label className="ui-label Mp__label" htmlFor="volume-musik">
               volume {volumeMusik}%
             </label>
             <input
               id="volume-musik"
-              className="Mp__slider Mp__slider--volume"
+              className="ui-slider Mp__slider Mp__slider--volume"
+              style={{ "--isi": `${volumeMusik}%` }}
               type="range"
               min="0"
               max="100"
               step="1"
               value={volumeMusik}
               onChange={handleUbahVolume}
-              aria-label="Atur volume musik"
+              aria-label="Music volume"
             />
           </div>
 
           <div className="Mp__opsi-bar">
-            <label className="Mp__label" htmlFor="pilih-genre">
+            <label className="ui-label Mp__label" htmlFor="pilih-genre">
               genre
             </label>
             <select
               id="pilih-genre"
-              className="Mp__select"
+              className="ui-input ui-input--kecil Mp__select"
               value={genreTerpilih}
               onChange={handleUbahGenre}
-              aria-label="Pilih genre"
+              aria-label="Choose genre"
             >
-              <option value={SEMUA}>semua</option>
+              <option value={SEMUA}>all</option>
               {daftarGenre.map((g) => (
                 <option key={g.nama} value={g.nama}>
                   {g.nama}
@@ -445,33 +544,26 @@ export default function MusicPlayer({ namaWallpaper = "", onGantiWallpaper }) {
             </select>
 
             <button
-              className={`Mp__chip ${acakAktif ? "is-on" : ""}`}
+              className="ui-tombol ui-tombol--kecil Mp__chip"
               onClick={toggleAcak}
               aria-pressed={acakAktif}
-              aria-label="Acak lagu"
+              aria-label="Shuffle"
               type="button"
             >
-              acak
+              shuffle
             </button>
 
             <button
-              className={`Mp__chip ${ulangAktif ? "is-on" : ""}`}
+              className="ui-tombol ui-tombol--kecil Mp__chip"
               onClick={toggleUlang}
               aria-pressed={ulangAktif}
-              aria-label="Ulangi lagu"
+              aria-label="Repeat"
               type="button"
             >
-              ulang
+              repeat
             </button>
           </div>
         </div>
-
-        {/* Pesan error singkat */}
-        {pesanKesalahan && (
-          <div className="Mp__error" role="alert">
-            {pesanKesalahan}
-          </div>
-        )}
       </div>
     </div>
   );

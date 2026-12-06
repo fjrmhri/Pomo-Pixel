@@ -12,42 +12,38 @@
  * - Modal login/register
  */
 
-import Image from "next/image";
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { doc, increment, setDoc } from "firebase/firestore";
 import Dashboard from "./components/Timer/Dashboard";
 import Timer from "./components/Timer/Timer";
-import UserStatistics from "./components/Timer/UserStatistics";
 import Modal from "./components/Timer/Modal";
 import SettingsForm from "./components/Timer/SettingsForm";
 import LoginRegisterForm from "./components/Timer/LoginRegisterForm";
-import GithubStats from "./components/Timer/GithubStats";
 import LocationWidget from "./components/Timer/LocationWidget";
-import MusicPlayer from "./components/Music/MusicPlayer";
 import Wallpaper from "./components/Music/Wallpaper";
+import { useToast } from "./components/ui/useToast";
+import IkonPixel from "./components/ui/IkonPixel";
 import {
-  exchangeCodeForToken,
-  fetchGitHubUser,
-  fetchUserEvents,
+  clearLegacyGitHubToken,
+  completeGitHubLogin,
+  fetchGitHubSession,
 } from "./github";
 import { auth, db } from "./firebase";
+import { formatTanggal } from "./lib/statistik";
 
-// ---------- util tanggal ----------
-const formatTanggal = (d = new Date()) => {
-  const pad = (n) => (n < 10 ? `0${n}` : `${n}`);
-  const y = d.getFullYear();
-  const m = pad(d.getMonth() + 1);
-  const dd = pad(d.getDate());
-  return `${y}-${m}-${dd}`;
-};
+const SITE_URL = "https://pomo-pixel.vercel.app";
 
 // ---------- kunci localStorage ----------
 const KEY_PENGATURAN = "lp_pengaturan_v1";
 const KEY_PERIODE = "lp_periode_v1";
 const KEY_WALLPAPER = "lp_wallpaper_src_v1";
 const KEY_STATS_TOTAL = "lp_stats_total_v1";
-const KEY_GITHUB_TOKEN = "gh_token";
+const KEY_STATS_DAILY_PREFIX = "lp_stats_daily_";
+const KEY_HAS_VISITED = "lp_has_visited_v1";
+const KEY_SESSION_COUNT = "lp_session_count_v1";
+const KEY_POMO_STARTED = "pomo_started";
 
 // ---------- nilai default ----------
 const DEFAULT_PENGATURAN = {
@@ -84,7 +80,10 @@ const safeReadLocalStorage = (key, context) => {
   try {
     return window.localStorage.getItem(key);
   } catch (error) {
-    logError(`gagal membaca localStorage untuk ${key}${context ? ` (${context})` : ""}`, error);
+    logError(
+      `gagal membaca localStorage untuk ${key}${context ? ` (${context})` : ""}`,
+      error,
+    );
     return null;
   }
 };
@@ -94,7 +93,10 @@ const safeWriteLocalStorage = (key, value, context) => {
   try {
     window.localStorage.setItem(key, value);
   } catch (error) {
-    logError(`gagal menyimpan localStorage untuk ${key}${context ? ` (${context})` : ""}`, error);
+    logError(
+      `gagal menyimpan localStorage untuk ${key}${context ? ` (${context})` : ""}`,
+      error,
+    );
   }
 };
 
@@ -110,31 +112,93 @@ const safeParseJSON = (value, fallback, context) => {
 
 const buildWallpaperSrc = (fileName) => `/images/${fileName}`;
 
+const MusicPlayer = dynamic(() => import("./components/Music/MusicPlayer"), {
+  ssr: false,
+});
+
+const UserStatistics = dynamic(
+  () => import("./components/Timer/UserStatistics"),
+  { ssr: false },
+);
+
+const GithubStats = dynamic(() => import("./components/Timer/GithubStats"), {
+  ssr: false,
+});
+
 export default function Page() {
+  const { toast } = useToast();
+  const hasShownFirstTimerToast = useRef(false);
   /* ===================================================================
-   *  1) Status Login Firebase
+   *  1) Status Login Firebase & GitHub
    * =================================================================== */
-  const [sudahLogin, setSudahLogin] = useState(false);
+  const [googleUser, setGoogleUser] = useState(null);
   const [idPengguna, setIdPengguna] = useState(null);
-  const [namaPengguna, setNamaPengguna] = useState(null);
   const [bukaStatistik, setBukaStatistik] = useState(false);
   const [bukaGithubStats, setBukaGithubStats] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
   const [githubUser, setGithubUser] = useState(null);
   const [githubEvents, setGithubEvents] = useState([]);
-  const loginStateRef = useRef(false);
+  const [displayNameSource, setDisplayNameSource] = useState("google");
+  const [showEntryScreen, setShowEntryScreen] = useState(false);
+  const [entryHydrated, setEntryHydrated] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const raw = window.localStorage.getItem("lp_preferensi_v1");
+    if (!raw) return;
+    try {
+      const data = JSON.parse(raw);
+      if (
+        data &&
+        (data.displayNameSource === "google" ||
+          data.displayNameSource === "github")
+      ) {
+        setDisplayNameSource(data.displayNameSource);
+      }
+    } catch (error) {
+      logError("gagal membaca preferensi display name", error);
+    }
+  }, []);
+
+  useEffect(() => {
+    const started = safeReadLocalStorage(KEY_POMO_STARTED, "memuat status awal");
+    setShowEntryScreen(started !== "true");
+    setEntryHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    const started = safeReadLocalStorage(KEY_POMO_STARTED, "memuat status awal");
+    if (started !== "true") {
+      safeWriteLocalStorage(KEY_HAS_VISITED, "true", "menyimpan status visit");
+      return;
+    }
+
+    const visited = safeReadLocalStorage(
+      KEY_HAS_VISITED,
+      "memuat status visit",
+    );
+    if (visited === "true") {
+      toast({ title: "Welcome back. Ready to focus?" });
+      return;
+    }
+
+    safeWriteLocalStorage(KEY_HAS_VISITED, "true", "menyimpan status visit");
+    toast({ title: "Welcome to Pomo Pixel." });
+  }, [toast]);
 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       try {
-        const loggedIn = Boolean(user);
-        setSudahLogin(loggedIn);
-        setIsLoggedIn(loggedIn);
-        setIdPengguna(user ? user.uid || null : null);
-        setNamaPengguna(
-          user ? user.displayName || user.email || user.uid || null : null
+        setGoogleUser(
+          user
+            ? {
+                uid: user.uid,
+                displayName: user.displayName,
+                email: user.email,
+              }
+            : null,
         );
+        setIdPengguna(user ? user.uid || null : null);
       } catch (error) {
         logError("gagal memperbarui status login", error);
       }
@@ -142,23 +206,32 @@ export default function Page() {
     return () => unsub();
   }, []);
 
-  useEffect(() => {
-    const logged = Boolean(isLoggedIn || sudahLogin || githubUser);
-    const wasLogged = loginStateRef.current;
-    loginStateRef.current = logged;
+  const displayName = useMemo(() => {
+    const googleName =
+      googleUser &&
+      (googleUser.displayName || googleUser.email || googleUser.uid);
+    const githubName = githubUser && (githubUser.name || githubUser.login);
 
-    if (loginOpen && logged && !wasLogged) {
-      setLoginOpen(false);
+    if (displayNameSource === "google") {
+      return googleName || githubName || null;
     }
-  }, [githubUser, isLoggedIn, sudahLogin, loginOpen]);
+    if (displayNameSource === "github") {
+      return githubName || googleName || null;
+    }
+    return googleName || githubName || null;
+  }, [displayNameSource, githubUser, googleUser]);
 
-  const handleGitHubToken = useCallback(async (token) => {
-    if (!token) return;
+  const muatSesiGitHub = useCallback(async (force = false) => {
     try {
-      const user = await fetchGitHubUser(token);
-      setGithubUser(user);
-      const events = await fetchUserEvents(token, user.login);
-      setGithubEvents(events);
+      clearLegacyGitHubToken();
+      const session = await fetchGitHubSession({ force });
+      if (!session.user) {
+        setGithubUser(null);
+        setGithubEvents([]);
+        return;
+      }
+      setGithubUser(session.user);
+      setGithubEvents(session.events);
     } catch (error) {
       logError("gagal memuat data GitHub", error);
       setGithubUser(null);
@@ -166,52 +239,47 @@ export default function Page() {
     }
   }, []);
 
-  // GitHub OAuth: cek kode dari redirect dan muat data jika token ada
+  // GitHub OAuth: selesaikan redirect dan muat sesi dari cookie httpOnly.
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
-    const tokenLocal = safeReadLocalStorage(
-      KEY_GITHUB_TOKEN,
-      "membaca token GitHub"
-    );
+    const state = params.get("state");
 
-    if (tokenLocal) {
-      void handleGitHubToken(tokenLocal);
+    if (!code) {
+      void muatSesiGitHub();
       return;
     }
 
-    if (!code) return;
-
-    exchangeCodeForToken(code)
-      .then((token) => {
-        if (!token) return;
-        safeWriteLocalStorage(KEY_GITHUB_TOKEN, token, "menyimpan token GitHub");
+    completeGitHubLogin(code, state)
+      .then(() => {
         try {
           const url = new URL(window.location.href);
           url.searchParams.delete("code");
+          url.searchParams.delete("state");
           window.history.replaceState({}, "", url.toString());
         } catch (error) {
           logError("gagal membersihkan parameter kode GitHub", error);
         }
-        void handleGitHubToken(token);
+        void muatSesiGitHub(true);
       })
       .catch((error) => {
-        logError("gagal menukar kode GitHub menjadi token", error);
+        logError("gagal menyelesaikan login GitHub", error);
       });
-  }, [handleGitHubToken]);
+  }, [muatSesiGitHub]);
 
   const refreshGithubEvents = useCallback(async () => {
     if (!githubUser) return;
-    const token = safeReadLocalStorage(
-      KEY_GITHUB_TOKEN,
-      "memuat token GitHub untuk refresh"
-    );
-    if (!token) return;
     try {
-      const events = await fetchUserEvents(token, githubUser.login);
-      setGithubEvents(events);
+      const session = await fetchGitHubSession({ force: true });
+      if (!session.user) {
+        setGithubUser(null);
+        setGithubEvents([]);
+        return;
+      }
+      setGithubUser(session.user);
+      setGithubEvents(session.events);
     } catch (error) {
       logError("gagal memperbarui aktivitas GitHub", error);
     }
@@ -235,7 +303,7 @@ export default function Page() {
   useEffect(() => {
     const rawCfg = safeReadLocalStorage(
       KEY_PENGATURAN,
-      "memuat pengaturan timer"
+      "memuat pengaturan timer",
     );
     const cfg = safeParseJSON(rawCfg, null, "memuat pengaturan timer");
     if (cfg && typeof cfg === "object") {
@@ -244,7 +312,7 @@ export default function Page() {
 
     const periodeTersimpan = safeReadLocalStorage(
       KEY_PERIODE,
-      "memuat periode aktif"
+      "memuat periode aktif",
     );
     if (["work", "short", "long"].includes(periodeTersimpan || "")) {
       setPeriodeAktif(periodeTersimpan);
@@ -254,11 +322,7 @@ export default function Page() {
   useEffect(() => {
     try {
       const json = JSON.stringify(pengaturanTimer);
-      safeWriteLocalStorage(
-        KEY_PENGATURAN,
-        json,
-        "menyimpan pengaturan timer"
-      );
+      safeWriteLocalStorage(KEY_PENGATURAN, json, "menyimpan pengaturan timer");
     } catch (error) {
       logError("gagal menyerialisasi pengaturan timer", error);
     }
@@ -268,7 +332,7 @@ export default function Page() {
     safeWriteLocalStorage(
       KEY_PERIODE,
       String(periodeAktif),
-      "menyimpan periode aktif"
+      "menyimpan periode aktif",
     );
   }, [periodeAktif]);
 
@@ -284,7 +348,7 @@ export default function Page() {
   useEffect(() => {
     const raw = safeReadLocalStorage(
       KEY_STATS_TOTAL,
-      "memuat statistik ringkas"
+      "memuat statistik ringkas",
     );
     const data = safeParseJSON(raw, null, "memuat statistik ringkas");
     if (!data || typeof data !== "object") return;
@@ -312,15 +376,33 @@ export default function Page() {
         timeOnBreak: (prev.timeOnBreak || 0) + istirahat,
       }));
 
+      if (periodeSelesai === "work") {
+        const nextSessionCount =
+          Number(
+            safeReadLocalStorage(
+              KEY_SESSION_COUNT,
+              "membaca jumlah sesi selesai",
+            ) || 0,
+          ) + 1;
+
+        safeWriteLocalStorage(
+          KEY_SESSION_COUNT,
+          String(nextSessionCount),
+          "menyimpan jumlah sesi selesai",
+        );
+
+        toast({ title: "Session complete. Great focus." });
+
+        if (nextSessionCount === 3) {
+          toast({ title: "You're building a strong focus habit." });
+        }
+      }
+
       const raw = safeReadLocalStorage(
         KEY_STATS_TOTAL,
-        "membaca statistik ringkas"
+        "membaca statistik ringkas",
       );
-      const parsedStats = safeParseJSON(
-        raw,
-        null,
-        "membaca statistik ringkas"
-      );
+      const parsedStats = safeParseJSON(raw, null, "membaca statistik ringkas");
       const sebelumnya =
         parsedStats && typeof parsedStats === "object"
           ? parsedStats
@@ -335,23 +417,58 @@ export default function Page() {
         menitFokus: Number(sebelumnya.menitFokus || 0) + fokus,
         menitIstirahat: Number(sebelumnya.menitIstirahat || 0) + istirahat,
       };
+      const tanggal = formatTanggal();
 
       try {
         safeWriteLocalStorage(
           KEY_STATS_TOTAL,
           JSON.stringify(agregat),
-          "menyimpan statistik ringkas"
+          "menyimpan statistik ringkas",
+        );
+
+        const dailyKey = `${KEY_STATS_DAILY_PREFIX}${tanggal}`;
+        const rawDaily = safeReadLocalStorage(
+          dailyKey,
+          "membaca statistik harian lokal",
+        );
+        const parsedDaily = safeParseJSON(
+          rawDaily,
+          null,
+          "membaca statistik harian lokal",
+        );
+        const harianSebelumnya =
+          parsedDaily && typeof parsedDaily === "object"
+            ? parsedDaily
+            : {
+                totalMenit: 0,
+                menitFokus: 0,
+                menitIstirahat: 0,
+              };
+        const harian = {
+          tanggal,
+          totalMenit: Number(harianSebelumnya.totalMenit || 0) + total,
+          menitFokus: Number(harianSebelumnya.menitFokus || 0) + fokus,
+          menitIstirahat:
+            Number(harianSebelumnya.menitIstirahat || 0) + istirahat,
+        };
+
+        safeWriteLocalStorage(
+          dailyKey,
+          JSON.stringify(harian),
+          "menyimpan statistik harian lokal",
         );
       } catch (error) {
         logError("gagal menyerialisasi statistik ringkas", error);
       }
 
-      if (!sudahLogin || !idPengguna) {
+      if (!googleUser || !idPengguna) {
         return;
       }
 
       try {
-        const tanggal = formatTanggal();
+        // Struktur Firestore:
+        // - users/{uid}/statistik/agregat (total semua waktu)
+        // - users/{uid}/statistik_harian/{YYYY-MM-DD} (data per hari)
         await setDoc(
           doc(db, "users", idPengguna, "statistik", "agregat"),
           {
@@ -361,10 +478,10 @@ export default function Page() {
             diperbaruiPada: new Date(),
             terakhirPeriode: String(periodeSelesai || ""),
           },
-          { merge: true }
+          { merge: true },
         );
         await setDoc(
-          doc(db, "users", idPengguna, "statistik", "harian", tanggal),
+          doc(db, "users", idPengguna, "statistik_harian", tanggal),
           {
             totalMenit: increment(total),
             menitFokus: increment(fokus),
@@ -372,13 +489,13 @@ export default function Page() {
             tanggal,
             diperbaruiPada: new Date(),
           },
-          { merge: true }
+          { merge: true },
         );
       } catch (error) {
         logError("gagal menyimpan statistik ke Firestore", error);
       }
     },
-    [idPengguna, sudahLogin]
+    [idPengguna, googleUser, toast],
   );
 
   /* ===================================================================
@@ -386,12 +503,10 @@ export default function Page() {
    * =================================================================== */
   const [wallpaperSrc, setWallpaperSrc] = useState(DEFAULT_WALLPAPER);
   const [wallpaperIdx, setWallpaperIdx] = useState(0);
+  const preloadRef = useRef(null);
 
   useEffect(() => {
-    const stored = safeReadLocalStorage(
-      KEY_WALLPAPER,
-      "memuat wallpaper"
-    );
+    const stored = safeReadLocalStorage(KEY_WALLPAPER, "memuat wallpaper");
     if (!stored) return;
     setWallpaperSrc(stored);
     const idx = WALLPAPERS.findIndex((nama) => stored.endsWith(nama));
@@ -400,16 +515,116 @@ export default function Page() {
     }
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const next = (wallpaperIdx + 1) % WALLPAPERS.length;
+    const nextSrc = buildWallpaperSrc(WALLPAPERS[next]);
+    const img = new window.Image();
+    img.src = nextSrc;
+    preloadRef.current = img;
+    return () => {
+      if (preloadRef.current) {
+        preloadRef.current.onload = null;
+        preloadRef.current.onerror = null;
+        preloadRef.current = null;
+      }
+    };
+  }, [wallpaperIdx]);
+
   const gantiWallpaper = useCallback(() => {
-    setWallpaperIdx((current) => {
-      const next = (current + 1) % WALLPAPERS.length;
-      const nama = WALLPAPERS[next];
-      const src = buildWallpaperSrc(nama);
+    const next = (wallpaperIdx + 1) % WALLPAPERS.length;
+    const nama = WALLPAPERS[next];
+    const src = buildWallpaperSrc(nama);
+
+    if (typeof window === "undefined") {
       setWallpaperSrc(src);
+      setWallpaperIdx(next);
       safeWriteLocalStorage(KEY_WALLPAPER, src, "menyimpan wallpaper");
-      return next;
+      return;
+    }
+
+    if (preloadRef.current) {
+      preloadRef.current.onload = null;
+      preloadRef.current.onerror = null;
+      preloadRef.current = null;
+    }
+
+    const img = new window.Image();
+    preloadRef.current = img;
+    img.onload = () => {
+      setWallpaperSrc(src);
+      setWallpaperIdx(next);
+      safeWriteLocalStorage(KEY_WALLPAPER, src, "menyimpan wallpaper");
+      preloadRef.current = null;
+    };
+    img.onerror = (error) => {
+      console.error("Gagal preload wallpaper:", src, error);
+      setWallpaperSrc(src);
+      setWallpaperIdx(next);
+      safeWriteLocalStorage(KEY_WALLPAPER, src, "menyimpan wallpaper");
+      preloadRef.current = null;
+    };
+    img.src = src;
+  }, [wallpaperIdx]);
+
+  const handleStartFocus = useCallback(() => {
+    safeWriteLocalStorage(KEY_POMO_STARTED, "true", "menyimpan status awal");
+    setShowEntryScreen(false);
+    toast({ title: "Focus mode started" });
+  }, [toast]);
+
+  const handleTimerStart = useCallback(() => {
+    if (hasShownFirstTimerToast.current) return;
+    hasShownFirstTimerToast.current = true;
+    toast({
+      title: "Stay focused. You're doing great.",
     });
-  }, []);
+  }, [toast]);
+
+  const handleShare = useCallback(async () => {
+    let copied = false;
+
+    try {
+      if (
+        typeof navigator !== "undefined" &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === "function"
+      ) {
+        await navigator.clipboard.writeText(SITE_URL);
+        copied = true;
+        toast({
+          title: "Link copied. Share your focus space.",
+          variant: "success",
+        });
+      }
+    } catch (error) {
+      logError("gagal menyalin tautan", error);
+    }
+
+    if (
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function"
+    ) {
+      try {
+        await navigator.share({
+          title: "Pomo Pixel",
+          text: "Pomo Pixel",
+          url: SITE_URL,
+        });
+        return;
+      } catch (error) {
+        if (error?.name === "AbortError") return;
+      }
+    }
+
+    if (!copied) {
+      toast({
+        title: "Share failed",
+        description: "Could not copy the site link.",
+        variant: "error",
+      });
+    }
+  }, [toast]);
 
   /* ===================================================================
    *  5) Modal Pengaturan
@@ -421,24 +636,59 @@ export default function Page() {
    * =================================================================== */
   const infoLogin = useMemo(
     () => ({
-      loggedIn: sudahLogin,
+      loggedIn: Boolean(googleUser),
       userId: idPengguna,
       githubUser,
       githubEvents,
     }),
-    [sudahLogin, idPengguna, githubUser, githubEvents]
+    [googleUser, idPengguna, githubUser, githubEvents],
   );
 
   /* ===================================================================
    *  7) Render
    * =================================================================== */
   return (
-    <main className="halaman-utama">
+    <main className="halaman-utama" id="top">
+      <section className="visually-hidden" aria-label="Pomo Pixel overview">
+        <h1>
+          Pomo Pixel is an aesthetic pomodoro timer with lofi music and focus
+          stats
+        </h1>
+        <p>
+          Use this minimalist productivity timer for deep work, study sessions,
+          and distraction-free planning with a built-in lofi focus timer.
+        </p>
+      </section>
+
       {/* Wallpaper */}
-      <Wallpaper src={wallpaperSrc} alt="latar pixel" />
+      <Wallpaper src={wallpaperSrc} alt="Pixel art wallpaper" />
+
+      {entryHydrated && showEntryScreen ? (
+        <section className="entry-screen" aria-label="Start focusing" id="hero">
+          <div className="ui-panel entry-screen__panel">
+            <p className="entry-screen__eyebrow">Pomo Pixel</p>
+            <h2 className="entry-screen__title">
+              Focus more comfortably with pomodoro, lofi music, and a vibe you
+              can choose.
+            </h2>
+            <p className="entry-screen__subtitle">
+              Start your focus session with more calm and direction.
+            </p>
+            <div className="entry-screen__actions">
+              <button
+                type="button"
+                className="pixel-btn ui-tombol ui-tombol--utama entry-screen__cta"
+                onClick={handleStartFocus}
+              >
+                Start focus now
+              </button>
+            </div>
+          </div>
+        </section>
+      ) : null}
 
       {/* Tabs Sesi kiri-atas */}
-      <div className="area-kiri-atas">
+      <div className="area-kiri-atas" id="sessions">
         <Dashboard
           periodeAktif={periodeAktif}
           setPeriodeAktif={setPeriodeAktif}
@@ -446,119 +696,122 @@ export default function Page() {
       </div>
 
       {/* Tombol kanan-atas: akun + pengaturan + statistik + status */}
-      <div className="area-kanan-atas">
+      <div className="area-kanan-atas" id="controls">
         {/* status login */}
 
         {/* lokasi: waktu atau cuaca */}
         <LocationWidget mode={pengaturanTimer.locMode} />
 
         {/* githubstats */}
-        <button
-          className="Db__ikonbtn"
-          onClick={() => setBukaGithubStats((prev) => !prev)}
-          aria-label="github stats"
-        >
-          <Image
-            src="/images/github.png"
-            alt="ikon github"
-            width={24}
-            height={24}
-            className="Db__ikonimg Db__ikonimg--github"
-            priority
-          />
-        </button>
+        {githubUser ? (
+          <button
+            className="ui-tombol ui-tombol--ikon Db__ikonbtn"
+            onClick={() => setBukaGithubStats((prev) => !prev)}
+            aria-label="GitHub stats"
+            title="GitHub stats"
+          >
+            <span
+              className="ui-ikon"
+              style={{ "--ikon": 'url("/images/github.png")' }}
+              aria-hidden="true"
+            />
+          </button>
+        ) : null}
 
         {/* statistik */}
         <button
-          className="Db__ikonbtn"
+          className="ui-tombol ui-tombol--ikon Db__ikonbtn"
           onClick={() => setBukaStatistik((prev) => !prev)}
-          aria-label="statistik"
+          aria-label="Statistics"
+          title="Statistics"
         >
-          <Image
-            src="/images/stats.png"
-            alt="ikon statistik"
-            width={24}
-            height={24}
-            className="Db__ikonimg"
-            priority
-          />
+          <span
+              className="ui-ikon"
+              style={{ "--ikon": 'url("/images/stats.png")' }}
+              aria-hidden="true"
+            />
         </button>
         {/* pengaturan */}
         <button
-          className="Db__ikonbtn"
+          className="ui-tombol ui-tombol--ikon Db__ikonbtn"
           onClick={() => setBukaPengaturan(true)}
-          aria-label="pengaturan"
+          aria-label="Settings"
+          title="Settings"
         >
-          <Image
-            src="/images/settings.png"
-            alt="ikon pengaturan"
-            width={24}
-            height={24}
-            className="Db__ikonimg"
-            priority
-          />
+          <span
+              className="ui-ikon"
+              style={{ "--ikon": 'url("/images/settings.png")' }}
+              aria-hidden="true"
+            />
+        </button>
+        {/* bagikan */}
+        <button
+          type="button"
+          className="ui-tombol ui-tombol--ikon Db__ikonbtn"
+          onClick={handleShare}
+          aria-label="Share"
+          title="Share"
+        >
+          <IkonPixel nama="bagikan" ukuran={18} />
         </button>
         {/* akun */}
-        {!(sudahLogin && githubUser) && (
-          <button className="account-button" onClick={() => setLoginOpen(true)}>
-            <Image
-              src="/images/info.png"
-              alt="ikon akun"
-              width={20}
-              height={20}
-              className="account-icon"
-              priority
-            />
+        {!(googleUser && githubUser) && (
+          <button
+            className="ui-tombol ui-tombol--ikon account-button"
+            onClick={() => setLoginOpen(true)}
+            aria-label="Log in"
+            title="Log in"
+          >
+            <IkonPixel nama="pengguna" ukuran={18} />
           </button>
         )}
-        <div className="Db__status">
+        <div className="ui-panel Db__status">
           <span
-            className={`Db__dot ${
-              sudahLogin || githubUser ? "is-on" : "is-off"
+            className={`ui-titik ${
+              googleUser || githubUser ? "ui-titik--jalan" : ""
             }`}
-            aria-label={sudahLogin || githubUser ? "login" : "offline"}
+            aria-hidden
           />
           <span className="Db__status-teks">
-            {githubUser
-              ? `halo, ${githubUser.login}`
-              : sudahLogin
-              ? namaPengguna
-                ? `halo, ${namaPengguna}`
-                : "login"
-              : "offline"}
+            {displayName ? `hi, ${displayName}` : "guest"}
           </span>
         </div>
       </div>
 
       {/* Timer */}
-      <Timer
-        workLen={pengaturanTimer.workLen}
-        shortBreakLen={pengaturanTimer.shortBreakLen}
-        longBreakLen={pengaturanTimer.longBreakLen}
-        longBrInterval={pengaturanTimer.longBrInterval}
-        volume={pengaturanTimer.volume}
-        currentPeriod={periodeAktif}
-        setCurrentPeriod={setPeriodeAktif}
-        onCatatMenit={catatMenitSesi}
-      />
+      <section id="timer" aria-label="Pomodoro timer">
+        <Timer
+          workLen={pengaturanTimer.workLen}
+          shortBreakLen={pengaturanTimer.shortBreakLen}
+          longBreakLen={pengaturanTimer.longBreakLen}
+          longBrInterval={pengaturanTimer.longBrInterval}
+          volume={pengaturanTimer.volume}
+          currentPeriod={periodeAktif}
+          setCurrentPeriod={setPeriodeAktif}
+          onCatatMenit={catatMenitSesi}
+          onMulai={handleTimerStart}
+        />
+      </section>
 
       {/* Statistik */}
       <Modal
         buka={bukaStatistik}
         tutup={() => setBukaStatistik(false)}
         lebar="lg"
+        judul="Statistics"
       >
-        <UserStatistics
-          loggedIn={infoLogin.loggedIn}
-          userId={infoLogin.userId}
-          totalTime={statRingkas.totalTime}
-          timeStudied={statRingkas.timeStudied}
-          timeOnBreak={statRingkas.timeOnBreak}
-        />
+        {bukaStatistik ? (
+          <UserStatistics
+            userId={infoLogin.userId}
+            totalTime={statRingkas.totalTime}
+            timeStudied={statRingkas.timeStudied}
+            timeOnBreak={statRingkas.timeOnBreak}
+          />
+        ) : null}
       </Modal>
 
       {/* Music Player */}
-      <div className="area-music-bawah">
+      <div className="area-music-bawah" id="music">
         <MusicPlayer
           namaWallpaper={WALLPAPERS[wallpaperIdx].replace(/\..+$/, "")}
           onGantiWallpaper={gantiWallpaper}
@@ -570,6 +823,7 @@ export default function Page() {
         buka={bukaPengaturan}
         tutup={() => setBukaPengaturan(false)}
         lebar="lg"
+        judul="Settings"
       >
         <SettingsForm
           workLen={pengaturanTimer.workLen}
@@ -597,6 +851,14 @@ export default function Page() {
             setPengaturanTimer((prev) => ({ ...prev, locMode: v }))
           }
           onTutup={() => setBukaPengaturan(false)}
+          googleUser={googleUser}
+          githubUser={githubUser}
+          displayNameSource={displayNameSource}
+          onDisplayNameSourceChange={(value) => {
+            if (value === "google" || value === "github") {
+              setDisplayNameSource(value);
+            }
+          }}
           onLogoutGitHub={() => {
             setGithubUser(null);
             setGithubEvents([]);
@@ -605,8 +867,17 @@ export default function Page() {
       </Modal>
 
       {/* Modal login/register */}
-      <Modal buka={loginOpen} tutup={() => setLoginOpen(false)} lebar="lg">
-        <LoginRegisterForm setIsLoggedIn={setIsLoggedIn} />
+      <Modal
+        buka={loginOpen}
+        tutup={() => setLoginOpen(false)}
+        lebar="lg"
+        judul="Log in"
+      >
+        <LoginRegisterForm
+          googleUser={googleUser}
+          githubUser={githubUser}
+          onClose={() => setLoginOpen(false)}
+        />
       </Modal>
 
       {/* GitHub Stats Modal */}
@@ -614,11 +885,14 @@ export default function Page() {
         buka={bukaGithubStats}
         tutup={() => setBukaGithubStats(false)}
         lebar="lg"
+        judul="GitHub Stats"
       >
-        <GithubStats
-          githubUser={infoLogin.githubUser}
-          githubEvents={infoLogin.githubEvents}
-        />
+        {bukaGithubStats && githubUser ? (
+          <GithubStats
+            githubUser={infoLogin.githubUser}
+            githubEvents={infoLogin.githubEvents}
+          />
+        ) : null}
       </Modal>
     </main>
   );

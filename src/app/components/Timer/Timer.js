@@ -7,17 +7,19 @@
  * - Periode: "work" (fokus), "short" (istirahat singkat), "long" (istirahat panjang)
  * - Mengikuti pengaturan dari props (workLen, shortBreakLen, longBreakLen, longBrInterval)
  * - Transisi otomatis antar periode + bunyi notifikasi
- * - Keyboard shortcut: Space (start/jeda), R (reset)
+ * - Keyboard shortcut: Space (start/jeda), R (reset), X (reset posisi)
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "../../styles/Timer.css";
-
-const PERIODE = {
-  work: "work",
-  short: "short",
-  long: "long",
-};
+import { useToast } from "../ui/useToast";
+import {
+  PERIODE,
+  durasiPeriodeDetik,
+  formatMMSS,
+  hitungSisaDetik,
+  periodeBerikutnya,
+} from "../../lib/pomodoro";
 
 export default function Timer({
   workLen = 25,
@@ -25,51 +27,114 @@ export default function Timer({
   longBreakLen = 15,
   longBrInterval = 4,
 
-  currentPeriod, // "work" | "short" | "long"
-  setCurrentPeriod, // fn
+  currentPeriod,
+  setCurrentPeriod,
 
   volume = 80,
 
-  onCatatMenit, // fn({ fokusMenit, istirahatMenit, totalMenit, periodeSelesai })
+  onCatatMenit,
   onMulai,
   onJeda,
   onReset,
 
   className = "",
 }) {
+  const { toast } = useToast();
   const getDurasiPeriodeDetik = useCallback(
-    (p) => {
-      if (p === PERIODE.work) return Math.max(1, Number(workLen || 25)) * 60;
-      if (p === PERIODE.short)
-        return Math.max(1, Number(shortBreakLen || 5)) * 60;
-      if (p === PERIODE.long)
-        return Math.max(1, Number(longBreakLen || 15)) * 60;
-      return 25 * 60;
-    },
-    [workLen, shortBreakLen, longBreakLen]
+    (p) => durasiPeriodeDetik(p, { workLen, shortBreakLen, longBreakLen }),
+    [workLen, shortBreakLen, longBreakLen],
   );
 
-  // ------------------- state dasar -------------------
   const [periode, setPeriode] = useState(currentPeriod || PERIODE.work);
   const [berjalan, setBerjalan] = useState(false);
   const [sisaDetik, setSisaDetik] = useState(() =>
-    getDurasiPeriodeDetik(currentPeriod || PERIODE.work)
+    getDurasiPeriodeDetik(currentPeriod || PERIODE.work),
   );
-  const [jumlahWorkSelesai, setJumlahWorkSelesai] = useState(0); // hitung sesi fokus selesai (untuk long break)
-  const [pesanError, setPesanError] = useState("");
-  const [pesanInfo, setPesanInfo] = useState("");
-  const [autoMulai, setAutoMulai] = useState(false); // flag: auto start periode berikutnya
+  const [jumlahWorkSelesai, setJumlahWorkSelesai] = useState(0);
+  const [autoMulai, setAutoMulai] = useState(false);
+  const [userInteracted, setUserInteracted] = useState(false);
 
-  // untuk kalkulasi tick berbasis waktu nyata (anti drift)
+  const [wakeLockSupported, setWakeLockSupported] = useState(false);
+  const refWakeLock = useRef(null);
+
   const refInterval = useRef(null);
+  // Non-null hanya selama timer berjalan; dipakai sebagai penanda sesi aktif.
   const refTargetTime = useRef(null);
+  const refHandleSesiSelesai = useRef(() => {});
 
-  // audio notifikasi
   const refAudio = useRef(null);
 
-  // sinkronisasi periode dari props (mis. tombol di Dashboard)
-  // sinkronisasi periode dari props (mis. tombol di Dashboard)
-  // Hanya re-act ketika `currentPeriod` prop benar-benar berubah.
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+  const refDrag = useRef({
+    active: false,
+    pointerId: null,
+    startX: 0,
+    startY: 0,
+    originX: 0,
+    originY: 0,
+  });
+
+  const handleDragStart = useCallback(
+    (event) => {
+      if (event.pointerType === "mouse" && event.button !== 0) return;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      refDrag.current = {
+        active: true,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        originX: dragOffset.x,
+        originY: dragOffset.y,
+      };
+    },
+    [dragOffset],
+  );
+
+  const handleDragMove = useCallback((event) => {
+    if (
+      !refDrag.current.active ||
+      event.pointerId !== refDrag.current.pointerId
+    )
+      return;
+    const deltaX = event.clientX - refDrag.current.startX;
+    const deltaY = event.clientY - refDrag.current.startY;
+    setDragOffset({
+      x: refDrag.current.originX + deltaX,
+      y: refDrag.current.originY + deltaY,
+    });
+  }, []);
+
+  const handleDragEnd = useCallback((event) => {
+    if (
+      !refDrag.current.active ||
+      event.pointerId !== refDrag.current.pointerId
+    )
+      return;
+    event.currentTarget.releasePointerCapture(event.pointerId);
+    refDrag.current.active = false;
+  }, []);
+
+  const handleDragCancel = useCallback(() => {
+    refDrag.current.active = false;
+  }, []);
+
+  const resetPosisi = useCallback(() => {
+    setDragOffset((current) => {
+      const pernahDipindah = current.x !== 0 || current.y !== 0;
+      if (pernahDipindah) {
+        toast({ title: "Position reset" });
+        return { x: 0, y: 0 };
+      }
+      return current;
+    });
+  }, [toast]);
+
+  useEffect(() => {
+    if (typeof window !== "undefined" && "wakeLock" in navigator) {
+      setWakeLockSupported(true);
+    }
+  }, []);
+
   const refLastPropPeriod = useRef(currentPeriod);
   useEffect(() => {
     if (!currentPeriod) return;
@@ -78,17 +143,14 @@ export default function Timer({
     setPeriode(currentPeriod);
     if (!refInterval.current) {
       setSisaDetik(getDurasiPeriodeDetik(currentPeriod));
-      setPesanInfo("");
     } else {
-      setPesanInfo(
-        "Periode diubah saat timer berjalan. Durasi berjalan tetap dipertahankan."
-      );
+      toast({
+        title: "Session updated",
+        description: "The running session keeps its current duration.",
+      });
     }
-  }, [currentPeriod, getDurasiPeriodeDetik]);
+  }, [currentPeriod, getDurasiPeriodeDetik, toast]);
 
-  // saat durasi props berubah & timer TIDAK berjalan → reset detik
-  // Hati-hati: tidak ingin mereset waktu hanya karena kita toggle pause.
-  // Reset hanya bila durasi periode benar-benar berubah (mis. pengaturan diubah).
   const refLastDur = useRef(getDurasiPeriodeDetik(periode));
   useEffect(() => {
     const dur = getDurasiPeriodeDetik(periode);
@@ -98,134 +160,174 @@ export default function Timer({
         setSisaDetik(dur);
       }
     }
-    // hanya re-evaluate ketika fungsi durasi atau periode berubah
   }, [getDurasiPeriodeDetik, periode, berjalan]);
 
-  // format mm:ss
   const fmt = useMemo(() => formatMMSS(sisaDetik), [sisaDetik]);
 
-  // ------------------- kontrol utama -------------------
+  const requestWakeLock = useCallback(async () => {
+    if (!wakeLockSupported || typeof navigator === "undefined") return;
+    try {
+      if (refWakeLock.current) return;
+      const sentinel = await navigator.wakeLock.request("screen");
+      refWakeLock.current = sentinel;
+      // Browser melepas wake lock saat tab disembunyikan; kosongkan ref agar
+      // dapat diminta ulang ketika tab kembali terlihat.
+      sentinel.addEventListener("release", () => {
+        if (refWakeLock.current === sentinel) refWakeLock.current = null;
+      });
+    } catch (err) {
+      console.warn("[Timer] Wake lock request gagal:", err?.message || err);
+    }
+  }, [wakeLockSupported]);
+
+  const releaseWakeLock = useCallback(() => {
+    if (refWakeLock.current) {
+      refWakeLock.current.release();
+      refWakeLock.current = null;
+    }
+  }, []);
+
+  // Satu-satunya jalur penyelesaian sesi (interval, visibilitychange, pageshow).
+  // Guard refTargetTime mencegah satu sesi tercatat lebih dari sekali.
+  const selesaikanSesiBerjalan = useCallback(() => {
+    if (!refTargetTime.current) return;
+    refTargetTime.current = null;
+    if (refInterval.current) clearInterval(refInterval.current);
+    refInterval.current = null;
+    setBerjalan(false);
+    releaseWakeLock();
+    refHandleSesiSelesai.current();
+  }, [releaseWakeLock]);
+
   const mulai = useCallback(() => {
-    setPesanError("");
-    setPesanInfo("");
+    if (berjalan || refTargetTime.current) return;
 
-    if (berjalan) return; // sudah berjalan
-
-    // validasi dasar
     const dur = getDurasiPeriodeDetik(periode);
     if (dur <= 0) {
-      setPesanError("Durasi periode tidak valid. Periksa pengaturan.");
+      toast({
+        title: "Invalid duration",
+        description: "Check your timer settings first.",
+        variant: "error",
+      });
       return;
     }
-    // target waktu selesai
     const now = Date.now();
     refTargetTime.current = now + sisaDetik * 1000;
 
-    // interval 200ms untuk akurasi relatif baik + hemat
     refInterval.current = setInterval(() => {
-      const now2 = Date.now();
-      const sisa = Math.max(
-        0,
-        Math.ceil((refTargetTime.current - now2) / 1000)
-      );
+      if (!refTargetTime.current) return;
+      const sisa = hitungSisaDetik(refTargetTime.current);
       setSisaDetik(sisa);
-      if (sisa <= 0) {
-        // stop interval dulu agar tidak dobel
-        clearInterval(refInterval.current);
-        refInterval.current = null;
-        setBerjalan(false);
-        // selesaikan sesi & transisi
-        handleSesiSelesai();
-      }
+      if (sisa <= 0) selesaikanSesiBerjalan();
     }, 200);
 
     setBerjalan(true);
+
+    requestWakeLock();
+
     try {
       onMulai?.();
     } catch (error) {
       console.error("Timer: callback onMulai gagal dijalankan:", error);
+      toast({
+        title: "Timer failed to start",
+        variant: "error",
+      });
     }
-  }, [berjalan, getDurasiPeriodeDetik, periode, sisaDetik, onMulai]);
+  }, [
+    berjalan,
+    getDurasiPeriodeDetik,
+    periode,
+    sisaDetik,
+    onMulai,
+    requestWakeLock,
+    selesaikanSesiBerjalan,
+    toast,
+  ]);
 
   const jeda = useCallback(() => {
     if (!berjalan) return;
     if (refInterval.current) clearInterval(refInterval.current);
     refInterval.current = null;
-    // hitung ulang sisaDetik relative ke target
+    releaseWakeLock();
     if (refTargetTime.current) {
-      const now = Date.now();
-      const sisa = Math.max(0, Math.ceil((refTargetTime.current - now) / 1000));
-      setSisaDetik(sisa);
+      setSisaDetik(hitungSisaDetik(refTargetTime.current));
     }
+    refTargetTime.current = null;
     setBerjalan(false);
-    setPesanInfo("");
     try {
       onJeda?.();
     } catch (error) {
       console.error("Timer: callback onJeda gagal dijalankan:", error);
+      toast({
+        title: "Timer failed to pause",
+        variant: "error",
+      });
     }
-  }, [berjalan, onJeda]);
+  }, [berjalan, onJeda, releaseWakeLock, toast]);
 
   const reset = useCallback(() => {
     if (refInterval.current) clearInterval(refInterval.current);
     refInterval.current = null;
     refTargetTime.current = null;
+    releaseWakeLock();
     setBerjalan(false);
     setSisaDetik(getDurasiPeriodeDetik(periode));
-    setPesanInfo("direset");
     try {
       onReset?.();
     } catch (error) {
       console.error("Timer: callback onReset gagal dijalankan:", error);
+      toast({
+        title: "Reset failed",
+        variant: "error",
+      });
     }
-  }, [getDurasiPeriodeDetik, onReset, periode]);
+  }, [getDurasiPeriodeDetik, onReset, periode, releaseWakeLock, toast]);
 
-  // ganti periode + reset waktu (opsi auto mulai setelah transisi)
   const gantiPeriode = useCallback(
     (p, autoStart = false) => {
       setPeriode(p);
       setSisaDetik(getDurasiPeriodeDetik(p));
       setBerjalan(false);
-      setPesanInfo(
-        `berikutnya: ${
-          p === "work"
-            ? "fokus"
-            : p === "short"
-            ? "istirahat singkat"
-            : "istirahat panjang"
-        }`
-      );
       setAutoMulai(autoStart);
       try {
         setCurrentPeriod?.(p);
       } catch (error) {
         console.error(
           "Timer: callback setCurrentPeriod gagal dijalankan:",
-          error
+          error,
         );
+        toast({
+          title: "Could not change session",
+          variant: "error",
+        });
       }
     },
-    [getDurasiPeriodeDetik, setCurrentPeriod]
+    [getDurasiPeriodeDetik, setCurrentPeriod, toast],
   );
 
-  // ------------------- saat sesi selesai -------------------
   const handleSesiSelesai = useCallback(() => {
-    // bunyikan notifikasi
     try {
       if (refAudio.current) {
         refAudio.current.currentTime = 0;
         refAudio.current.volume = Math.min(
           Math.max(Number(volume || 0) / 100, 0),
-          1
+          1,
         );
-        void refAudio.current.play();
+        if (userInteracted) {
+          refAudio.current.play().catch((err) => {
+            void err;
+          });
+        }
       }
     } catch (e) {
-      // tidak fatal
       console.warn("Gagal memutar audio notifikasi:", e);
+      toast({
+        title: "Notification sound failed",
+        variant: "error",
+      });
     }
 
-    // catat menit ke callback
     const menitSesi = getDurasiPeriodeDetik(periode) / 60;
 
     try {
@@ -248,20 +350,19 @@ export default function Timer({
       }
     } catch (error) {
       console.error("Timer: callback onCatatMenit gagal dijalankan:", error);
+      toast({
+        title: "Could not save stats",
+        variant: "error",
+      });
     }
 
-    // transisi periode berikutnya
     if (periode === PERIODE.work) {
-      const nextIsLong =
-        (jumlahWorkSelesai + 1) % Math.max(2, Number(longBrInterval || 4)) ===
-        0;
-      const next = nextIsLong ? PERIODE.long : PERIODE.short;
       setJumlahWorkSelesai((n) => n + 1);
-      gantiPeriode(next, true);
-    } else {
-      // selesai break → kembali ke work
-      gantiPeriode(PERIODE.work, true);
     }
+    gantiPeriode(
+      periodeBerikutnya(periode, jumlahWorkSelesai, longBrInterval),
+      true,
+    );
   }, [
     periode,
     jumlahWorkSelesai,
@@ -270,9 +371,14 @@ export default function Timer({
     volume,
     gantiPeriode,
     getDurasiPeriodeDetik,
+    userInteracted,
+    toast,
   ]);
 
-  // auto mulai periode baru bila di-set oleh gantiPeriode
+  useEffect(() => {
+    refHandleSesiSelesai.current = handleSesiSelesai;
+  }, [handleSesiSelesai]);
+
   useEffect(() => {
     if (autoMulai) {
       setAutoMulai(false);
@@ -280,73 +386,148 @@ export default function Timer({
     }
   }, [autoMulai, mulai]);
 
-  // ------------------- keyboard shortcut -------------------
   useEffect(() => {
+    const setInteracted = () => {
+      if (!userInteracted) setUserInteracted(true);
+    };
+
     const onKey = (ev) => {
+      if (ev.defaultPrevented) return;
+      setInteracted();
       const tag = (ev.target?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea" || ev.target?.isContentEditable)
+      if (
+        ["input", "textarea", "select", "button"].includes(tag) ||
+        ev.target?.isContentEditable
+      )
         return;
 
       if (ev.code === "Space") {
         ev.preventDefault();
-        berjalan ? jeda() : mulai();
+        if (berjalan) {
+          jeda();
+          toast({ title: "Timer paused" });
+        } else {
+          mulai();
+        }
       } else if (ev.key?.toLowerCase() === "r") {
         reset();
+        toast({ title: "Timer reset" });
+      } else if (ev.key?.toLowerCase() === "x") {
+        resetPosisi();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [berjalan, mulai, jeda, reset]);
+  }, [berjalan, mulai, jeda, reset, resetPosisi, userInteracted, toast]);
 
-  // bersih-bersih saat unmount
+  useEffect(() => {
+    if (userInteracted) return;
+    const events = ["mousedown", "touchstart"];
+    const handler = () => {
+      setUserInteracted(true);
+    };
+    events.forEach((evt) =>
+      document.addEventListener(evt, handler, { once: true, passive: true }),
+    );
+    return () => {
+      events.forEach((evt) => document.removeEventListener(evt, handler));
+    };
+  }, [userInteracted]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") return;
+      if (!refTargetTime.current) return;
+      const remaining = hitungSisaDetik(refTargetTime.current);
+      setSisaDetik(remaining);
+      if (remaining <= 0) {
+        selesaikanSesiBerjalan();
+      } else if (wakeLockSupported && !refWakeLock.current) {
+        requestWakeLock();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
+  }, [wakeLockSupported, selesaikanSesiBerjalan, requestWakeLock]);
+
+  useEffect(() => {
+    const handlePageShow = (event) => {
+      if (!event.persisted || !refTargetTime.current) return;
+      const remaining = hitungSisaDetik(refTargetTime.current);
+      setSisaDetik(remaining);
+      if (remaining <= 0) selesaikanSesiBerjalan();
+    };
+
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, [selesaikanSesiBerjalan]);
+
   useEffect(() => {
     return () => {
       if (refInterval.current) clearInterval(refInterval.current);
+      releaseWakeLock();
     };
-  }, []);
+  }, [releaseWakeLock]);
 
-  // ring progress (%)
   const persentase = useMemo(() => {
     const total = getDurasiPeriodeDetik(periode);
     return total > 0 ? Math.round(((total - sisaDetik) / total) * 100) : 0;
   }, [getDurasiPeriodeDetik, periode, sisaDetik]);
 
   return (
-    <div className={`Tm__bungkus ${className}`}>
-      {/* audio notifikasi */}
+    <div
+      className={`Tm__bungkus ${className}`}
+      style={{
+        transform: `translate(calc(-50% + ${dragOffset.x}px), calc(-50% + ${dragOffset.y}px))`,
+      }}
+    >
       <audio
         ref={refAudio}
-        src="/sounds/minecraft_level_up.mp3"
-        preload="auto"
+        src={userInteracted ? "/sounds/minecraft_level_up.mp3" : undefined}
+        preload="none"
         aria-hidden
       />
 
       <section
-        className={`Tm ${
+        className={`ui-panel Tm ${
           periode === "work"
             ? "is-work"
             : periode === "short"
-            ? "is-short"
-            : "is-long"
+              ? "is-short"
+              : "is-long"
         }`}
       >
-        {/* header */}
-        <header className="Tm__header" title="tarik untuk memindah">
-          <span className="Tm__badge">
+        <header
+          className="Tm__header"
+          title="drag to move"
+          onPointerDown={handleDragStart}
+          onPointerMove={handleDragMove}
+          onPointerUp={handleDragEnd}
+          onPointerCancel={handleDragCancel}
+        >
+          <span className="ui-lencana Tm__badge">
             {periode === "work"
-              ? "fokus"
+              ? "focus"
               : periode === "short"
-              ? "istirahat"
-              : "istirahat panjang"}
+                ? "short break"
+                : "long break"}
           </span>
           <span className={`Tm__indikator ${berjalan ? "on" : "off"}`}>
-            {berjalan ? "berjalan" : "jeda"}
+            <span
+              className={`ui-titik ${
+                berjalan ? "ui-titik--jalan" : "ui-titik--jeda"
+              }`}
+              aria-hidden
+            />
+            {berjalan ? "running" : "paused"}
           </span>
         </header>
 
-        {/* tampilan waktu */}
         <div className="Tm__isi">
-          <div className="Tm__progress" aria-label={`progres ${persentase}%`}>
+          <div className="Tm__progress" aria-label={`progress ${persentase}%`}>
             <div
               className="Tm__progress-bar"
               style={{ width: `${persentase}%` }}
@@ -359,56 +540,42 @@ export default function Timer({
             <span className="Tm__ss">{fmt.ss}</span>
           </div>
 
-          {/* tombol kontrol */}
           <div className="Tm__kontrol">
             {!berjalan ? (
               <button
-                className="Tm__btn utama"
+                type="button"
+                className="ui-tombol ui-tombol--utama Tm__btn"
                 onClick={mulai}
-                aria-label="mulai (Space)"
+                aria-label="start (Space)"
               >
-                mulai
+                start
               </button>
             ) : (
               <button
-                className="Tm__btn"
+                type="button"
+                className="ui-tombol Tm__btn"
                 onClick={jeda}
-                aria-label="jeda (Space)"
+                aria-label="pause (Space)"
               >
-                jeda
+                pause
               </button>
             )}
-            <button className="Tm__btn" onClick={reset} aria-label="reset (R)">
+            <button
+              type="button"
+              className="ui-tombol Tm__btn"
+              onClick={reset}
+              aria-label="reset (R)"
+            >
               reset
             </button>
           </div>
 
-          {/* pesan info / error */}
-          {pesanInfo && <div className="Tm__alert info">{pesanInfo}</div>}
-          {pesanError && (
-            <div className="Tm__alert error" role="alert">
-              {pesanError}
-            </div>
-          )}
         </div>
 
-        {/* footer kecil: hint keyboard */}
         <footer className="Tm__footer">
-          <span>Space: mulai/jeda • R: reset</span>
+          <span>Space: start/pause • R: reset • X: reset position</span>
         </footer>
       </section>
     </div>
   );
-}
-
-/* ------------------- util ------------------- */
-function pad2(n) {
-  const x = Math.floor(Math.abs(Number(n)));
-  return x < 10 ? `0${x}` : `${x}`;
-}
-
-function formatMMSS(totalDetik) {
-  const m = Math.floor(totalDetik / 60);
-  const s = totalDetik % 60;
-  return { mm: pad2(m), ss: pad2(s) };
 }
