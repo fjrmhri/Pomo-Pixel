@@ -12,8 +12,6 @@
     "test:rules": "npm --prefix tests/firestore-rules install --no-package-lock --no-audit --no-fund && npm --prefix tests/firestore-rules test"
   },
   "dependencies": {
-    "@tailwindcss/forms": "^0.5.10",
-    "@tailwindcss/typography": "^0.5.16",
     "@vercel/analytics": "^1.5.0",
     "@vercel/speed-insights": "^1.2.0",
     "firebase": "^12.1.0",
@@ -21,8 +19,7 @@
     "next": "^15.5.15",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-draggable": "^4.5.0",
-    "tailwindcss-animate": "^1.0.7"
+    "react-draggable": "^4.5.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4",
@@ -30,5 +27,9 @@
     "eslint-config-next": "15.5.15",
     "playwright": "^1.59.1",
     "tailwindcss": "^4"
+  },
+  "overrides": {
+    "postcss": "^8.5.34",
+    "@grpc/grpc-js": "^1.14.7"
   }
 }
