@@ -20,7 +20,7 @@
   pointer-events: auto;
   width: min(86vw, 360px);
   padding: var(--jarak-3);
-  font-family: var(--font-pixel, "Monocraft", monospace);
+  font-family: var(--font-pixel);
   box-sizing: border-box;
 }
 .Tm.is-short {
@@ -83,7 +83,7 @@
   align-items: baseline;
   gap: var(--jarak-1);
   margin-bottom: var(--jarak-3);
-  font-size: clamp(32px, 7vw, 48px);
+  font-size: var(--teks-jam);
   font-weight: 400;
   letter-spacing: 1px;
   color: var(--warna-teks);
@@ -97,7 +97,7 @@
 }
 
 .Tm__btn {
-  font-family: var(--font-pixel, "Monocraft", monospace);
+  font-family: var(--font-pixel);
   min-width: 72px;
 }
 

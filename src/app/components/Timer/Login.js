@@ -1,4 +1,3 @@
-import Image from "next/image";
 import { useState } from "react";
 import { doc, setDoc } from "firebase/firestore";
 import { signInWithPopup } from "firebase/auth";
@@ -110,12 +109,10 @@ function Login({ googleUser, githubUser }) {
                 gap: "0.5rem",
               }}
             >
-              <Image
-                src="/images/login.png"
-                alt=""
-                width={18}
-                height={18}
-                priority
+              <span
+                className="ui-ikon"
+                style={{ "--ikon": 'url("/images/login.png")' }}
+                aria-hidden="true"
               />
               {sedangMemuat ? "Loading..." : "Log in with Google"}
             </span>
@@ -140,13 +137,11 @@ function Login({ googleUser, githubUser }) {
                         gap: "0.5rem",
                       }}
                     >
-                      <Image
-                        src="/images/github.png"
-                        alt=""
-                        width={18}
-                        height={18}
-                        priority
-                      />
+                      <span
+                className="ui-ikon"
+                style={{ "--ikon": 'url("/images/github.png")' }}
+                aria-hidden="true"
+              />
                       Log in with GitHub
                     </span>
                   </button>

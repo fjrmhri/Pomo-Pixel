@@ -310,14 +310,14 @@ function SettingsForm({
             type="button"
             onClick={resetKeBawaan}
           >
-            Reset
+            reset
           </button>
           <button
             className="ui-tombol ui-tombol--utama Sf__btn"
             type="submit"
             disabled={sedangSimpan}
           >
-            {sedangSimpan ? "Saving..." : "Save"}
+            {sedangSimpan ? "saving..." : "save"}
           </button>
           {googleUser || githubUser ? (
             <button

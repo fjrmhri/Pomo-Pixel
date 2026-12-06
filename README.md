@@ -109,7 +109,7 @@ src/app/
   api/github/callback/   GitHub OAuth callback route
   api/github/session/    GitHub session (user + events) route
   components/            UI components
-  lib/                   Pure logic (timer, statistics, GitHub events) + tests
+  lib/                   Pure logic (timer, statistics, GitHub events, music player) + tests
   styles/                Component stylesheets
   firebase.js            Firebase client setup
   github.js              GitHub OAuth helpers
@@ -129,3 +129,7 @@ public/
 - GitHub login requires both `NEXT_PUBLIC_GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
 - Firebase configuration is required for Google login and remote statistics. When signed in, the statistics panel shows account (Firestore) data; otherwise it shows this device's local data.
 - Music tracks and wallpaper assets are served from `public/`.
+
+## License
+
+The source code, the music in `public/tracks`, and the images in `public/images` are released under the [MIT License](LICENSE). The Monocraft font in `public/fonts` is not covered by it and remains under its own license, the [SIL Open Font License 1.1](https://github.com/IdreesInc/Monocraft/blob/main/LICENSE). Other assets (`public/sounds`, `public/effects`, `public/preview`) are not covered by this notice.

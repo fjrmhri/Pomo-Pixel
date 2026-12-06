@@ -2,13 +2,7 @@
 /*  Tailwind setup              */
 /* ============================ */
 
-/* Tailwind v4 */
 @import "tailwindcss";
-
-/* Jika masih Tailwind v3, pakai 3 baris di bawah */
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
 
 /* ============================ */
 /*  Font Monocraft (Pixel)      */
@@ -33,23 +27,31 @@
   color-scheme: dark;
 
   /* ---------- Palet ---------- */
-  --warna-latar: #0d0a16;
-  --warna-permukaan: rgba(29, 23, 48, 0.9); /* panel */
-  --warna-permukaan-solid: #1d1730;
-  --warna-permukaan-pekat: #130f20; /* input, inset */
-  --warna-garis: #efe2c6; /* border krem */
-  --warna-garis-gelap: #120d1c; /* outline tombol */
-  --warna-teks: #f4ead5;
-  --warna-teks-redup: #c3b8d3;
-  --warna-teks-gelap: #1b1428; /* teks di atas tombol terang */
-  --warna-utama: #f2b35b; /* amber: aksi utama */
-  --warna-netral: #d9d0e7; /* aksi sekunder */
-  --warna-pilih: #b9a6f3; /* terpilih / toggle aktif */
-  --warna-sukses: #a7d8ad; /* sage */
-  --warna-bahaya: #f2a7a7; /* dusty rose */
-  --warna-info: #93cfd2;
-  --warna-status-netral: #a99fbb;
-  --warna-sorot: rgba(242, 179, 91, 0.35);
+  /* Diturunkan dari public/images: biru-indigo malam (H 235-255) sebagai
+     dasar, orchid/magenta (background.jpg, falcon.gif) untuk aksi utama,
+     biru baja (future.gif, car.gif) dan teal abu (japan.jpg) untuk info. */
+  --warna-latar: #0a0b1f;
+  --warna-permukaan: color-mix(
+    in srgb,
+    var(--warna-permukaan-solid) 90%,
+    transparent
+  ); /* panel */
+  --warna-permukaan-solid: #1b1a38;
+  --warna-permukaan-pekat: #0f0f26; /* input, inset */
+  --warna-garis: #b7c0ee; /* border periwinkle */
+  --warna-garis-gelap: #090a1c; /* outline tombol */
+  --warna-teks: #eceeff;
+  --warna-teks-redup: #b3b9dc;
+  --warna-teks-gelap: #12112a; /* teks di atas tombol terang */
+  --warna-utama: #dc92df; /* orchid: aksi utama */
+  --warna-netral: #c4cbee; /* aksi sekunder */
+  --warna-pilih: #b4a4f4; /* terpilih / toggle aktif */
+  --warna-sukses: #8ddcc4; /* mint-teal */
+  --warna-bahaya: #f59aa3; /* rose */
+  --warna-info: #8fb4f0; /* biru baja */
+  --warna-status-netral: #9aa3c9;
+  --warna-sorot: color-mix(in srgb, var(--warna-utama) 35%, transparent);
+  --warna-tirai: color-mix(in srgb, var(--warna-latar) 60%, transparent);
 
   /* ---------- Spasi (grid 4px) ---------- */
   --jarak-1: 4px;
@@ -65,14 +67,22 @@
   --teks-md: 14px;
   --teks-lg: 16px;
   --teks-xl: 20px;
+  /* Tampilan besar: judul layar awal, angka statistik, jam timer. */
+  --teks-judul: clamp(16px, 2.3vw, 24px);
+  --teks-angka: clamp(22px, 5vw, 28px);
+  --teks-jam: clamp(32px, 7vw, 48px);
 
   /* ---------- Bentuk pixel ---------- */
   --tebal-garis: 2px;
-  --bayangan-panel: 4px 4px 0 0 rgba(10, 6, 18, 0.55);
+  --bayangan-panel: 4px 4px 0 0
+    color-mix(in srgb, var(--warna-latar) 55%, transparent);
   --bayangan-tombol: 2px 2px 0 0 var(--warna-garis-gelap);
   --bevel-tombol:
-    inset -2px -2px 0 0 rgba(27, 20, 40, 0.22),
-    inset 2px 2px 0 0 rgba(255, 255, 255, 0.4);
+    inset -2px -2px 0 0
+      color-mix(in srgb, var(--warna-teks-gelap) 22%, transparent),
+    inset 2px 2px 0 0 color-mix(in srgb, var(--warna-teks) 40%, transparent);
+  --bayangan-lekuk: inset 2px 2px 0 0
+    color-mix(in srgb, var(--warna-latar) 70%, transparent);
   --tinggi-kontrol: 32px;
   --tinggi-kontrol-kecil: 26px;
 
@@ -113,6 +123,7 @@
   :root {
     --tinggi-kontrol: 44px;
     --tinggi-kontrol-kecil: 44px;
+    --teks-xs: 12px; /* 10px terlalu kecil untuk layar sentuh */
   }
 }
 
@@ -263,6 +274,14 @@ textarea {
   box-shadow: var(--bevel-tombol);
   filter: grayscale(0.4);
 }
+/* Tombol di bar atas berada langsung di atas wallpaper: halo gelap menjaga
+   cincin fokus tetap >= 3:1 pada wallpaper terang. */
+.ui-tombol:focus-visible {
+  box-shadow:
+    var(--bevel-tombol),
+    var(--bayangan-tombol),
+    0 0 0 6px var(--warna-garis-gelap);
+}
 .ui-tombol--utama {
   background: var(--warna-utama);
 }
@@ -305,7 +324,7 @@ textarea {
   background: var(--warna-permukaan-pekat);
   border: var(--tebal-garis) solid var(--warna-garis);
   border-radius: 0;
-  box-shadow: inset 2px 2px 0 0 rgba(0, 0, 0, 0.35);
+  box-shadow: var(--bayangan-lekuk);
 }
 .ui-input--kecil {
   min-height: var(--tinggi-kontrol-kecil);
@@ -316,14 +335,36 @@ select.ui-input {
   -webkit-appearance: none;
   padding-right: var(--jarak-5);
   cursor: pointer;
-  /* panah pixel 8x5 */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' shape-rendering='crispEdges'%3E%3Cpath fill='%23efe2c6' d='M0 0h8v1H0zM1 1h6v1H1zM2 2h4v1H2zM3 3h2v1H3z'/%3E%3C/svg%3E");
+  /* panah pixel 8x4 dari empat garis, warna mengikuti --warna-garis */
+  background-image:
+    linear-gradient(var(--warna-garis), var(--warna-garis)),
+    linear-gradient(var(--warna-garis), var(--warna-garis)),
+    linear-gradient(var(--warna-garis), var(--warna-garis)),
+    linear-gradient(var(--warna-garis), var(--warna-garis));
   background-repeat: no-repeat;
-  background-position: right 8px center;
-  background-size: 8px 5px;
+  background-size:
+    8px 1px,
+    6px 1px,
+    4px 1px,
+    2px 1px;
+  background-position:
+    right 8px top calc(50% - 2px),
+    right 9px top calc(50% - 1px),
+    right 10px top 50%,
+    right 11px top calc(50% + 1px);
 }
 .ui-input:focus-visible {
   border-color: var(--warna-utama);
+}
+@media (hover: hover) {
+  .ui-input:hover:not(:disabled) {
+    border-color: var(--warna-pilih);
+  }
+}
+.ui-input:disabled,
+.ui-slider:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 .ui-input option {
   color: var(--warna-teks);
@@ -398,6 +439,20 @@ select.ui-input {
   font-weight: 400;
   letter-spacing: 1px;
   color: var(--warna-teks);
+}
+
+/* Ikon dari PNG di public/images: bentuknya dipakai sebagai mask sehingga
+   warna mengikuti currentColor. --ikon diisi dari komponen: url("/images/x.png").
+   Sumber 32px dirender 16px (kelipatan 8, skala bulat 2:1). */
+.ui-ikon {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background-color: currentColor;
+  -webkit-mask: var(--ikon) center / 100% 100% no-repeat;
+  mask: var(--ikon) center / 100% 100% no-repeat;
+  image-rendering: pixelated;
 }
 
 /* Lencana (badge) dan titik status. */
@@ -493,18 +548,18 @@ select.ui-input {
   right: 0;
   bottom: 0;
   left: 0;
-  z-index: 80;
+  z-index: var(--z-entry);
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 24px;
+  padding: var(--jarak-5);
   isolation: isolate;
   overflow: hidden;
   background: linear-gradient(
     180deg,
-    rgba(20, 14, 34, 0.9) 0%,
-    rgba(29, 21, 44, 0.86) 52%,
-    rgba(20, 14, 34, 0.9) 100%
+    color-mix(in srgb, var(--warna-permukaan-pekat) 90%, transparent) 0%,
+    color-mix(in srgb, var(--warna-permukaan-solid) 86%, transparent) 52%,
+    color-mix(in srgb, var(--warna-permukaan-pekat) 90%, transparent) 100%
   );
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
@@ -523,22 +578,22 @@ select.ui-input {
   background-image:
     radial-gradient(
       circle at 20% 20%,
-      rgba(255, 255, 255, 0.9) 0.7px,
+      color-mix(in srgb, var(--warna-teks) 90%, transparent) 0.7px,
       transparent 0.9px
     ),
     radial-gradient(
       circle at 80% 30%,
-      rgba(255, 255, 255, 0.7) 0.6px,
+      color-mix(in srgb, var(--warna-teks) 70%, transparent) 0.6px,
       transparent 0.85px
     ),
     radial-gradient(
       circle at 35% 75%,
-      rgba(255, 255, 255, 0.8) 0.7px,
+      color-mix(in srgb, var(--warna-teks) 80%, transparent) 0.7px,
       transparent 1px
     ),
     radial-gradient(
       circle at 65% 65%,
-      rgba(255, 255, 255, 0.65) 0.6px,
+      color-mix(in srgb, var(--warna-teks) 65%, transparent) 0.6px,
       transparent 0.85px
     );
   background-size:
@@ -553,14 +608,14 @@ select.ui-input {
   background:
     radial-gradient(
       circle at center,
-      rgba(255, 255, 255, 0.04) 0%,
+      color-mix(in srgb, var(--warna-teks) 4%, transparent) 0%,
       transparent 58%
     ),
     linear-gradient(
       180deg,
-      rgba(2, 6, 23, 0.2) 0%,
-      rgba(2, 6, 23, 0) 28%,
-      rgba(2, 6, 23, 0.16) 100%
+      color-mix(in srgb, var(--warna-latar) 20%, transparent) 0%,
+      transparent 28%,
+      color-mix(in srgb, var(--warna-latar) 16%, transparent) 100%
     );
 }
 
@@ -582,7 +637,7 @@ select.ui-input {
 
 .entry-screen__title {
   margin-bottom: var(--jarak-3);
-  font-size: clamp(16px, 2.3vw, 24px);
+  font-size: var(--teks-judul);
   font-weight: 400;
   line-height: 1.4;
 }
@@ -651,6 +706,10 @@ select.ui-input {
   color: var(--warna-teks-redup);
 }
 
+.toast-item__close:hover {
+  color: var(--warna-utama);
+}
+
 .toast-item__close {
   font-family: var(--font-pixel);
   flex: none;
@@ -676,11 +735,11 @@ h5,
 h6 {
   font-family: var(--font-pixel);
   font-weight: 400;
-  margin: 0 0 8px 0;
+  margin: 0 0 var(--jarak-2) 0;
 }
 
 p {
-  margin: 0 0 8px 0;
+  margin: 0 0 var(--jarak-2) 0;
 }
 
 /* ============================ */

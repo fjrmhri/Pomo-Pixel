@@ -30,7 +30,7 @@ export default function Head() {
         name="robots"
         content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
       />
-      <meta name="theme-color" content="#0a0a0a" />
+      <meta name="theme-color" content="#0a0b1f" />
       <meta name="mobile-web-app-capable" content="yes" />
       <meta name="apple-mobile-web-app-capable" content="yes" />
       <meta name="apple-mobile-web-app-title" content="Pomo Pixel" />

@@ -2,7 +2,7 @@
    Satu sumber agar tidak ada lagi definisi .Stat* ganda yang saling timpa. */
 .Stat {
   padding: 0 var(--jarak-2) var(--jarak-2);
-  font-family: "Monocraft", monospace;
+  font-family: var(--font-pixel);
   color: var(--warna-teks);
   pointer-events: auto;
   overflow-y: auto;
@@ -20,7 +20,7 @@
 }
 
 .Stat__tabbtn {
-  font-family: "Monocraft", monospace;
+  font-family: var(--font-pixel);
 }
 
 .Stat__status {
@@ -58,7 +58,7 @@
 
 .Stat__angka {
   margin: 0;
-  font-size: clamp(22px, 5vw, 28px);
+  font-size: var(--teks-angka);
   line-height: 1;
   color: var(--warna-pilih);
   text-shadow: 2px 2px 0 var(--warna-garis-gelap);
